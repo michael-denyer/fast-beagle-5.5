@@ -36,9 +36,19 @@ static void init_tables(void) {
     }
 }
 
-/* (int) Math.rint(100 * x) as a table index. */
+/* (int) Math.rint(100 * x) as a table index, clamped to [0, 200]. */
 static const char *ds(float x) {
-    return ds_vals[jnum_d2i(rint((double)(100 * x)))];
+    int i = jnum_d2i(rint((double)(100 * x)));
+    if (i < 0) i = 0;
+    else if (i > 200) i = 200;
+    return ds_vals[i];
+}
+
+static const char *r2_str(float x) {
+    int i = jnum_d2i(rint((double)(100 * x)));
+    if (i < 0) i = 0;
+    else if (i > 100) i = 100;
+    return r2_vals[i];
 }
 
 typedef struct {
@@ -185,7 +195,7 @@ static void put_info(const out_rec *rb, bool is_imputed, int n_input_targ_haps, 
     char buf[32];
     for (int a = 1; a < rb->n_alleles; ++a) {
         kputs(a == 1 ? "DR2=" : ",", l);
-        kputs(r2_vals[jnum_d2i(rint((double)(100 * r2(rb, a, n_input_targ_haps))))], l);
+        kputs(r2_str(r2(rb, a, n_input_targ_haps)), l);
     }
     for (int a = 1; a < rb->n_alleles; ++a) {
         kputs(a == 1 ? ";AF=" : ",", l);

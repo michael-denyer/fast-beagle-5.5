@@ -32,7 +32,7 @@ void pbwt_updater_update(pbwt_updater *u, const int *alleles, int n_alleles, int
     memset(u->counts, 0, (size_t)(n_alleles + 1) * sizeof *u->counts);
     for (int j = 0; j < u->n_haps; ++j) {
         int allele = alleles[prefix[j]];
-        if (allele >= n_alleles) util_exit("java.lang.IndexOutOfBoundsException: %d", allele);
+        if (allele < 0 || allele >= n_alleles) util_exit("java.lang.IndexOutOfBoundsException: %d", allele);
         ++u->counts[allele + 1];
     }
     for (int a = 1; a <= n_alleles; ++a) u->counts[a] += u->counts[a - 1];

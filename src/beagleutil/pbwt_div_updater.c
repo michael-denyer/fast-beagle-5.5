@@ -64,7 +64,7 @@ static void update(pbwt_div_updater *u, const int *rec, int n_alleles, int init_
     init_p(u, n_alleles, init_value);
     for (int i = 0; i < u->n_haps; ++i) {
         int allele = rec[prefix[i]];
-        if (allele >= n_alleles) util_exit("java.lang.IndexOutOfBoundsException: %d", n_alleles);
+        if (allele < 0 || allele >= n_alleles) util_exit("java.lang.IndexOutOfBoundsException: %d", allele < 0 ? allele : n_alleles);
         for (int j = 0; j < n_alleles; ++j) {
             if (fwd ? div[i] > u->p[j] : div[i] < u->p[j]) u->p[j] = div[i];
         }

@@ -37,7 +37,7 @@ jobs:
   # main with a passing gate check run. Manual runs take the same check, so
   # that it can be tried without pushing a tag.
   source:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -125,7 +125,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             platform: linux-64
             rattler-build: rattler-build-x86_64-unknown-linux-musl
             rattler-build-sha256: 38359a75f4a880442432923d6e984d349bb4134d330edd712eb1cfb2fa80581a
@@ -221,7 +221,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             name: linux-x86_64
             image: quay.io/pypa/manylinux_2_28_x86_64:2026.09.29-1@sha256:407f771c51a2c3e83ebe5a7970b4289ead3a6db21d9b9c089168775cad11d328
           - runner: ubuntu-24.04-arm
@@ -357,7 +357,7 @@ jobs:
   publish:
     needs: [source, conda, binaries, macos-pkg]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write # create the GitHub release and upload its assets

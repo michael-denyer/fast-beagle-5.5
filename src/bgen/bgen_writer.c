@@ -429,12 +429,27 @@ static void probability_block(const bgen_writer *bw, bgen_scratch *sc, const pli
     put_bits(b, probs, 2 * (size_t)n, bw->bits);
 }
 
+enum { BGEN_QUANTISE_STACK = 256 };
+
 void bgen_quantise(const float *p, int n, uint32_t max, uint32_t *out) {
-    uint32_t q[n];
-    double rem[n];
+    if (n <= 0) return;
+    uint32_t q_stack[BGEN_QUANTISE_STACK];
+    double rem_stack[BGEN_QUANTISE_STACK];
+    uint32_t *q = q_stack;
+    double *rem = rem_stack;
+    if (n > BGEN_QUANTISE_STACK) {
+        q = util_malloc((size_t)n * sizeof *q);
+        rem = util_malloc((size_t)n * sizeof *rem);
+    }
     uint32_t sum = 0;
     for (int a = 0; a < n; ++a) {
-        if (!isfinite(p[a])) util_exit(PROGRAM ": bgen=phased: cannot encode a non-finite allele probability");
+        if (!isfinite(p[a])) {
+            if (q != q_stack) {
+                free(q);
+                free(rem);
+            }
+            util_exit(PROGRAM ": bgen=phased: cannot encode a non-finite allele probability");
+        }
         double v = (double)p[a] * max;
         q[a] = (uint32_t)v;
         rem[a] = v - q[a];
@@ -450,6 +465,10 @@ void bgen_quantise(const float *p, int n, uint32_t max, uint32_t *out) {
         ++sum;
     }
     for (int a = 0; a + 1 < n; ++a) out[a] = q[a];
+    if (q != q_stack) {
+        free(q);
+        free(rem);
+    }
 }
 
 /* Deflates sc->block into sc->zbuf and returns the compressed length. */

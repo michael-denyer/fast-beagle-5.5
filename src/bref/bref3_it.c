@@ -141,15 +141,27 @@ static void read_header(bref3_it *it, const str_set *exclude_samples) {
         for (int j = 0; j < n_ids; ++j) read_utf(it, &it->str);
         util_exit("java.lang.NegativeArraySizeException: %d", (int)((unsigned)n_ids << 1));
     }
-    char **ids = util_malloc((size_t)(n_ids > 0 ? n_ids : 1) * sizeof *ids);
+    char **ids = NULL;
+    size_t file_cap = 0, kept_cap = 0;
     int n = 0;
     it->n_file_haps = n_ids << 1;
-    it->inv_included_haps = util_malloc((size_t)(it->n_file_haps > 0 ? it->n_file_haps : 1) * sizeof(int));
-    it->included_haps = util_malloc((size_t)(it->n_file_haps > 0 ? it->n_file_haps : 1) * sizeof(int));
     for (int j = 0; j < n_ids; ++j) {
         read_utf(it, &it->str);
+        if ((size_t)j == file_cap) {
+            size_t next = file_cap == 0 ? 16 : file_cap * 2;
+            if (next > (size_t)n_ids) next = (size_t)n_ids;
+            it->inv_included_haps = util_realloc(it->inv_included_haps, (next << 1) * sizeof *it->inv_included_haps);
+            file_cap = next;
+        }
         it->inv_included_haps[j << 1] = it->inv_included_haps[(j << 1) | 1] = -1;
         if (exclude_samples == NULL || str_set_find(exclude_samples, it->str.s, it->str.l) < 0) {
+            if ((size_t)n == kept_cap) {
+                size_t next = kept_cap == 0 ? 16 : kept_cap * 2;
+                if (next > (size_t)n_ids) next = (size_t)n_ids;
+                ids = util_realloc(ids, next * sizeof *ids);
+                it->included_haps = util_realloc(it->included_haps, (next << 1) * sizeof *it->included_haps);
+                kept_cap = next;
+            }
             it->included_haps[n << 1] = j << 1;
             it->included_haps[(n << 1) | 1] = (j << 1) | 1;
             it->inv_included_haps[j << 1] = n << 1;
@@ -242,7 +254,7 @@ static seq_group *read_hap_to_seq(bref3_it *it, int n_seq) {
     read_fully(it, it->bytes, 2 * (size_t)it->n_file_haps);
     seq_group *g = seq_group_new(it->n_haps, n_seq);
     for (int k = 0; k < it->n_haps; ++k) {
-        int offset = it->included_haps[k] << 1;
+        size_t offset = (size_t)it->included_haps[k] << 1;
         g->hap_to_seq[k] = it->bytes[offset] << 8 | it->bytes[offset + 1];
         if (n_seq > 0 && g->hap_to_seq[k] >= n_seq) util_exit(PROGRAM ": inconsistent data in %s", it->path);
     }
@@ -279,7 +291,9 @@ static void read_allele_record(bref3_it *it, ref_gt_rec *rec) {
             continue;
         }
         if (len < 0) util_exit("java.lang.NegativeArraySizeException: %d", len);
-        int *list = util_malloc((size_t)(len > 0 ? len : 1) * sizeof *list);
+        if (len > it->n_file_haps) util_exit("java.lang.IllegalArgumentException: invalid array");
+        int *list = NULL;
+        size_t cap = 0;
         int n = 0;
         for (int c = 0; c < len; ++c) {
             int hap = read_int(it);
@@ -287,6 +301,12 @@ static void read_allele_record(bref3_it *it, ref_gt_rec *rec) {
             int kept = it->inv_included_haps[hap];
             if (kept >= 0) {
                 if (n > 0 && list[n - 1] >= kept) util_exit("java.lang.IllegalArgumentException: invalid array");
+                if ((size_t)n == cap) {
+                    size_t next = cap == 0 ? 16 : cap * 2;
+                    if (next > (size_t)len) next = (size_t)len;
+                    list = util_realloc(list, next * sizeof *list);
+                    cap = next;
+                }
                 list[n++] = kept;
             }
         }
