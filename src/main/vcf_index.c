@@ -113,7 +113,8 @@ static bool next_block(bgzf_blocks *bl) {
     if (n != (ssize_t)sizeof h || h[0] != 31 || h[1] != 139 || h[12] != 'B' || h[13] != 'C')
         util_exit("Error reading %s: not a BGZF block at offset %" PRIu64, bl->path, bl->next);
     uint64_t size = (uint64_t)(h[16] | h[17] << 8) + 1;
-    if (size < sizeof h + 8)
+    /* 18-byte BGZF header + >=2-byte DEFLATE stream + 8-byte trailer = 28 bytes. */
+    if (size < sizeof h + 2 + 8)
         util_exit("Error reading %s: invalid BGZF block size %" PRIu64 " at offset %" PRIu64, bl->path, size, bl->next);
     if (hseek(bl->f, (off_t)(bl->next + size - 4), SEEK_SET) < 0 || hread(bl->f, isize, 4) != 4)
         util_exit("Error reading %s", bl->path);

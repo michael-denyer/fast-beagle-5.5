@@ -4,7 +4,8 @@ UNAME_S := $(shell uname -s)
 # Part of correctness, not tuning: see the plan's Architecture section.
 override CFLAGS += -std=c11 -Wall -Wextra -Werror -Wformat -Wformat-security -Wvla -fstack-protector-strong -ffp-contract=off -fno-fast-math -fwrapv -Isrc -Ithird_party/libdeflate
 ifeq ($(UNAME_S),Linux)
-ifneq ($(filter -O1 -O2 -O3 -Os,$(CFLAGS)),)
+LAST_OPT := $(lastword $(filter -O -O%,$(CFLAGS)))
+ifneq ($(filter -O -O1 -O2 -O3 -Os -Oz -Og -Ofast,$(LAST_OPT)),)
 ifeq ($(filter -fsanitize=% -D_FORTIFY_SOURCE%,$(CFLAGS)),)
 override CFLAGS += -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
 endif
@@ -25,7 +26,7 @@ LDLIBS += -lm -pthread
 HTSLIB_PREFIX ?= $(shell brew --prefix htslib 2>/dev/null)
 ifneq ($(HTSLIB_PREFIX),)
 override CFLAGS += -I$(HTSLIB_PREFIX)/include
-LDFLAGS += -L$(HTSLIB_PREFIX)/lib -Wl,-rpath,$(HTSLIB_PREFIX)/lib
+override LDFLAGS += -L$(HTSLIB_PREFIX)/lib -Wl,-rpath,$(HTSLIB_PREFIX)/lib
 endif
 LINK = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lhts $(LDLIBS)
 
@@ -49,15 +50,15 @@ install: build/beagle
 
 check-jcompat: $(JCOMPAT_FIXTURES:%=build/jcompat/%.diff)
 
-build/obj/jcompat/fdlibm/%.o: src/jcompat/fdlibm/%.c
+build/obj/jcompat/fdlibm/%.o: src/jcompat/fdlibm/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(FDLIBM_CFLAGS) -MMD -MP -c -o $@ $<
 
-build/obj/third_party/%.o: third_party/%.c
+build/obj/third_party/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(LIBDEFLATE_CFLAGS) -MMD -MP -c -o $@ $<
 
-build/obj/%.o: src/%.c
+build/obj/%.o: src/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -65,7 +66,7 @@ build/obj/%.o: src/%.c
 
 # build/beagle with one reference marker per imputation work item, in its own
 # object directory so that build/beagle keeps the default.
-build/obj-piece1/imp/imputed_writer.o: src/imp/imputed_writer.c
+build/obj-piece1/imp/imputed_writer.o: src/imp/imputed_writer.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPIECE_RECORDS=1 -MMD -MP -c -o $@ $<
 
@@ -189,9 +190,9 @@ build/security/security_test: tests/security/security_test.c $(filter-out build/
 	@mkdir -p $(@D)
 	$(LINK)
 
-build/security/refusals_test: tests/security/refusals_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
+build/security/refusals_test: tests/security/refusals_test.c src/bref/bref3_it.c $(filter-out build/obj/main/main.o build/obj/bref/bref3_it.o,$(BEAGLE_OBJ))
 	@mkdir -p $(@D)
-	$(LINK)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/bref/bref3_it.c,$^) -lhts $(LDLIBS)
 
 # The scheduling test includes the implementation to interpose unlock.
 # It links the engine without main.o, since the test defines its own main.

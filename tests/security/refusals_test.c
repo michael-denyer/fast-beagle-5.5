@@ -12,8 +12,48 @@
 #include <unistd.h>
 
 #include "blbutil/utilities.h"
-#include "bref/bref3_it.h"
 #include "main/vcf_index.h"
+
+/* Interpose allocator wrappers in this translation unit to verify bref3_it
+ * never requests multi-GB upfront allocations on truncated/malformed inputs. */
+static size_t alloc_calls;
+static size_t alloc_max;
+static size_t alloc_total;
+
+static void reset_alloc_stats(void) {
+    alloc_calls = 0;
+    alloc_max = 0;
+    alloc_total = 0;
+}
+
+static void record_alloc(size_t size) {
+    ++alloc_calls;
+    if (size > alloc_max) alloc_max = size;
+    alloc_total += size;
+}
+
+static void *tracked_malloc(size_t size) {
+    record_alloc(size);
+    return util_malloc(size);
+}
+
+static void *tracked_realloc(void *p, size_t size) {
+    record_alloc(size);
+    return util_realloc(p, size);
+}
+
+static char *tracked_strndup(const char *s, size_t n) {
+    record_alloc(n + 1);
+    return util_strndup(s, n);
+}
+
+#define util_malloc tracked_malloc
+#define util_realloc tracked_realloc
+#define util_strndup tracked_strndup
+#include "bref/bref3_it.c"
+#undef util_malloc
+#undef util_realloc
+#undef util_strndup
 
 static void write_be32(FILE *f, int32_t v) {
     uint32_t u = (uint32_t)v;
@@ -51,11 +91,18 @@ static void test_bref3_header_oom_amplification(void) {
     for (int i = 0; i < 4; ++i) write_be16(f, 0);
     assert(fclose(f) == 0);
 
+    reset_alloc_stats();
     char *err = util_try(open_bref3, path);
     assert(err != NULL && strstr(err, "java.io.EOFException") != NULL);
+    /* Prove no multi-GB upfront allocation occurred (which could otherwise
+     * still reach EOF on overcommitting allocators). */
+    assert(alloc_calls > 0);
+    assert(alloc_max <= 65536);
+    assert(alloc_total <= 65536);
     free(err);
     unlink(path);
-    printf("PASS bref3 header n_ids=INT_MAX/2 truncated fails with EOF without OOM\n");
+    printf("PASS bref3 header n_ids=INT_MAX/2 truncated fails with EOF (max alloc=%zu, total=%zu)\n",
+            alloc_max, alloc_total);
 }
 
 static void write_allele_rec_bref3(const char *path, int32_t bad_len, int write_data) {
@@ -88,14 +135,18 @@ static void test_bref3_allele_record_bounds(void) {
 
     /* len = 5 (> n_file_haps = 4) rejected before allocating. */
     write_allele_rec_bref3(path, 5, 0);
+    reset_alloc_stats();
     char *err = util_try(open_bref3, path);
     assert(err != NULL && strstr(err, "IllegalArgumentException: invalid array") != NULL);
+    assert(alloc_calls > 0 && alloc_max <= 65536 && alloc_total <= 65536);
     free(err);
 
     /* len = INT_MAX rejected before allocating. */
     write_allele_rec_bref3(path, INT_MAX, 0);
+    reset_alloc_stats();
     err = util_try(open_bref3, path);
     assert(err != NULL && strstr(err, "IllegalArgumentException: invalid array") != NULL);
+    assert(alloc_calls > 0 && alloc_max <= 65536 && alloc_total <= 65536);
     free(err);
 
     /* len = 4 (<= n_file_haps) truncated after 1 entry hits EOF cleanly. */
@@ -128,18 +179,18 @@ static void test_vcf_index_tiny_bgzf_block(void) {
     close(fd1);
     close(fd2);
 
-    uint16_t bad_bsizes[] = {0, 3, 24}; /* size = 1, 4, 25 (< 26) */
+    uint16_t bad_bsizes[] = {0, 3, 24, 25, 26}; /* size = 1, 4, 25, 26, 27 (< 28) */
     for (size_t i = 0; i < sizeof bad_bsizes / sizeof bad_bsizes[0]; ++i) {
-        uint8_t hdr[18] = {0};
-        hdr[0] = 31;
-        hdr[1] = 139;
-        hdr[12] = 'B';
-        hdr[13] = 'C';
-        hdr[16] = (uint8_t)(bad_bsizes[i] & 0xff);
-        hdr[17] = (uint8_t)(bad_bsizes[i] >> 8);
+        uint8_t blk[28] = {0};
+        blk[0] = 31;
+        blk[1] = 139;
+        blk[12] = 'B';
+        blk[13] = 'C';
+        blk[16] = (uint8_t)(bad_bsizes[i] & 0xff);
+        blk[17] = (uint8_t)(bad_bsizes[i] >> 8);
         FILE *f = fopen(vcf, "wb");
         assert(f != NULL);
-        assert(fwrite(hdr, 1, sizeof hdr, f) == sizeof hdr);
+        assert(fwrite(blk, 1, sizeof blk, f) == sizeof blk);
         assert(fclose(f) == 0);
 
         index_ctx ctx = {vcf, tbi};
@@ -150,7 +201,7 @@ static void test_vcf_index_tiny_bgzf_block(void) {
 
     unlink(vcf);
     unlink(tbi);
-    printf("PASS vcf_index rejects malformed BGZF blocks with size < 26\n");
+    printf("PASS vcf_index rejects malformed BGZF blocks with size < 28\n");
 }
 
 int main(void) {
