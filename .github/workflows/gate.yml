@@ -28,7 +28,7 @@ jobs:
   # fuzz examples, and is skipped when main has not moved since its last
   # success. Manual runs use the full tier.
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read # find the last successful scheduled run on main
@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, ubuntu-latest]
+        runner: [macos-latest, ubuntu-24.04]
         group: ${{ fromJSON(needs.plan.outputs.groups) }}
         exclude:
           - runner: macos-latest
@@ -97,7 +97,7 @@ jobs:
             group: java-jar
           - runner: macos-latest
             group: java-source
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             group: tsan
     runs-on: ${{ matrix.runner }}
     steps:
@@ -175,7 +175,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -206,7 +206,7 @@ jobs:
   gate:
     needs: [plan, check]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
