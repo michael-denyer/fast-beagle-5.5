@@ -27,7 +27,7 @@ SAN_CFLAGS=${SAN_CFLAGS:-"-O1 -g -fno-omit-frame-pointer -fsanitize=address,unde
 SAN_CFLAGS="$SAN_CFLAGS -Wno-pass-failed"
 # make does not rebuild objects when only CFLAGS change.
 make -C "$SAN" clean > /dev/null
-make -C "$SAN" CFLAGS="$SAN_CFLAGS" build/beagle check-bgen-unit check-records check-tracker check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater build/output/bgen_files_fixture \
+make -C "$SAN" CFLAGS="$SAN_CFLAGS" build/beagle check-bgen-unit check-records check-tracker check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-security build/security/refusals_test build/output/bgen_files_fixture \
   > "$SAN/make.log" 2>&1 || { echo "FAIL sanitizer build or BGEN unit test ($SAN/make.log)"; exit 1; }
 echo "PASS sanitizer build and BGEN unit tests"
 
@@ -42,6 +42,11 @@ trap 'rm -rf "$OUT"' EXIT
 
 check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
 fail=0
+if ASAN_OPTIONS=detect_leaks=0 "$SAN/build/security/refusals_test"; then
+  echo "PASS sanitizer security refusals"
+else
+  echo "FAIL sanitizer security refusals"; fail=1
+fi
 if ASAN_OPTIONS=detect_leaks=0 python3 "$ROOT/tests/check_bgen_files.py" "$SAN/build/output/bgen_files_fixture"; then
   echo "PASS sanitizer BGEN partial-file cleanup"
 else

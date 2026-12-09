@@ -11,7 +11,9 @@
 #include "imp/imp_data.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -86,12 +88,15 @@ static int code_targ(const imp_data *id, int start, int end, int **seq_map, int 
     for (int j = 0; j < end - start; ++j) {
         int m = start + j;
         int n_alleles = marker_n_alleles(&w->targ[m]->marker);
+        if (n_alleles <= 0 || seq_cnt <= 0 || (size_t)seq_cnt > (size_t)INT_MAX / (size_t)n_alleles)
+            util_exit(PROGRAM ": sequence table size overflows int (%d * %d)", seq_cnt, n_alleles);
         size_t size = (size_t)seq_cnt * (size_t)n_alleles;
+        if (size > SIZE_MAX / sizeof **seq_map) util_oom();
         seq_map[j] = util_malloc(size * sizeof **seq_map);
         memset(seq_map[j], 0, size * sizeof **seq_map);
         seq_cnt = 1;
         for (int h = 0; h < id->n_targ_haps; ++h) {
-            int index = n_alleles * targ_seq[h] + id->targ_allele(id->targ_ctx, m, h);
+            size_t index = (size_t)n_alleles * (size_t)targ_seq[h] + (size_t)id->targ_allele(id->targ_ctx, m, h);
             if (seq_map[j][index] == 0) seq_map[j][index] = seq_cnt++;
             targ_seq[h] = seq_map[j][index];
         }
@@ -127,7 +132,10 @@ static void code_cluster(const imp_data *id, int start, int end, hap_seq_map *hs
             const ref_gt_rec *rec = restricted_ref(w, start + j);
             int n_alleles = marker_n_alleles(&rec->marker);
             for (int s = 0; s < n_seq1; ++s) {
-                if (hs->ref_seq[s] > 0) hs->ref_seq[s] = seq_map[j][hs->ref_seq[s] * n_alleles + rec->seq_to_allele[s]];
+                if (hs->ref_seq[s] > 0) {
+                    size_t index = (size_t)hs->ref_seq[s] * (size_t)n_alleles + (size_t)rec->seq_to_allele[s];
+                    hs->ref_seq[s] = seq_map[j][index];
+                }
             }
         }
     } else {
@@ -138,7 +146,10 @@ static void code_cluster(const imp_data *id, int start, int end, hap_seq_map *hs
             const ref_gt_rec *rec = restricted_ref(w, start + j);
             int n_alleles = marker_n_alleles(&rec->marker);
             for (int h = 0; h < id->n_ref_haps; ++h) {
-                if (hs->ref_seq[h] > 0) hs->ref_seq[h] = seq_map[j][hs->ref_seq[h] * n_alleles + ref_gt_rec_get(rec, h)];
+                if (hs->ref_seq[h] > 0) {
+                    size_t index = (size_t)hs->ref_seq[h] * (size_t)n_alleles + (size_t)ref_gt_rec_get(rec, h);
+                    hs->ref_seq[h] = seq_map[j][index];
+                }
             }
         }
     }
