@@ -20,14 +20,17 @@
 static FILE *exit_log;
 static atomic_flag exiting = ATOMIC_FLAG_INIT;
 
-/* The innermost util_try on this thread, and the message util_exit passes it. */
+/* Thread-local util_try frames, and the message util_exit passes back. */
+#define UTIL_TRY_MAX_DEPTH 8
+
 typedef struct try_frame {
     jmp_buf env;
-    struct try_frame *prev;
     void (*fn)(void *);
     void *arg;
 } try_frame;
-static _Thread_local try_frame *trying;
+
+static _Thread_local try_frame try_stack[UTIL_TRY_MAX_DEPTH];
+static _Thread_local size_t try_depth;
 static _Thread_local char *caught;
 
 void util_exit_log(FILE *log) {
@@ -35,18 +38,21 @@ void util_exit_log(FILE *log) {
 }
 
 char *util_try(void (*fn)(void *), void *arg) {
-    /* Only f, which is in memory, is used after setjmp: nothing a longjmp
-     * could clobber. */
-    try_frame f = {.prev = trying, .fn = fn, .arg = arg};
-    trying = &f;
-    if (setjmp(f.env) != 0) return caught;
-    f.fn(f.arg);
-    trying = f.prev;
+    if (try_depth >= UTIL_TRY_MAX_DEPTH) {
+        try_depth = 0;
+        util_exit("ERROR: util_try nesting depth exceeded");
+    }
+    try_frame *f = &try_stack[try_depth++];
+    f->fn = fn;
+    f->arg = arg;
+    if (setjmp(f->env) != 0) return caught;
+    f->fn(f->arg);
+    --try_depth;
     return NULL;
 }
 
 void util_exit(const char *fmt, ...) {
-    if (trying != NULL) {
+    if (try_depth > 0) {
         va_list ap;
         va_start(ap, fmt);
         va_list ap2;
@@ -57,8 +63,7 @@ void util_exit(const char *fmt, ...) {
         va_end(ap2);
         va_end(ap);
         if (caught != NULL) {
-            try_frame *f = trying;
-            trying = f->prev;
+            try_frame *f = &try_stack[--try_depth];
             longjmp(f->env, 1);
         }
     }
@@ -82,7 +87,7 @@ void util_exit(const char *fmt, ...) {
 }
 
 void util_oom(void) {
-    trying = NULL;
+    try_depth = 0;
     util_exit("ERROR: out of memory");
 }
 

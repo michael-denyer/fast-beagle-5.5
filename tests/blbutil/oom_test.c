@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -23,10 +24,24 @@ static void fail_input(void *arg) {
     util_exit("bad input");
 }
 
+static void fail_nested(void *arg) {
+    (void)arg;
+    char *inner = util_try(fail_input, NULL);
+    assert(inner != NULL && strcmp(inner, "bad input") == 0);
+    free(inner);
+    util_exit("outer error");
+}
+
 int main(void) {
     char *error = util_try(fail_input, NULL);
     assert(error != NULL && strcmp(error, "bad input") == 0);
+    free(error);
     puts("PASS util_try returns an input error");
+
+    char *nested = util_try(fail_nested, NULL);
+    assert(nested != NULL && strcmp(nested, "outer error") == 0);
+    free(nested);
+    puts("PASS nested util_try unwinds inner then outer frame");
 
     int fds[2];
     assert(pipe(fds) == 0);
