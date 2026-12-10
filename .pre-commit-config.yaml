@@ -30,19 +30,19 @@ repos:
     hooks:
       - id: shellcheck
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: a56c0b927e6465d37cae3e97d35d4d18ab2b96cd  # v0.16.9
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # v0.17.6
     hooks:
       - id: ruff-check
       - id: ruff-format
   - repo: https://github.com/crate-ci/typos
-    rev: 00f422f3b19c57bc6338715ebfe3316d38768461  # v1.50.3
+    rev: 530a344fe896d73d3051f14d9985d10463c95fba  # v1.53.0
     hooks:
       - id: typos
         # Report only. The hook's default --write-changes would rewrite
         # genetics terms such as hom (homozygous) into English words in code.
         args: [--force-exclude]
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: 916ad0aaa108c64d294101002066f530ea170b10  # v0.23.3
+    rev: d4df4cec471ce155946474590d7b95920f623ccb  # v0.24.2
     hooks:
       - id: markdownlint-cli2
   - repo: https://github.com/gitleaks/gitleaks
