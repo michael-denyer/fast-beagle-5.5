@@ -305,6 +305,17 @@ edge_header() {
   printf '20\t3000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\n'
 } | gzip > ref.nan.vcf.gz
 
+# The excluded middle sample has an invalid allele at the imputed marker.
+# The last sample carries the ALT haplotypes that the target should copy.
+{
+  printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tR1\tR_SKIP\tR2\n'
+  printf '20\t1000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\t1|1\n'
+  printf '20\t2000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t1|2\t1|1\n'
+  printf '20\t3000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\t1|1\n'
+} | gzip > ref.excls.vcf.gz
+printf 'R_SKIP\n' > exclude.ref.samples
+
 # Paths relative to the checkout let a complete cache move between worktrees.
 # Publish only after every generator and checksum above has succeeded.
 (cd "$ROOT" && shasum -a 256 tests/fetch-fixtures.sh tests/oracle-cases.txt tests/trace-cases.txt tests/bgen-cases.txt \
