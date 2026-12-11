@@ -40,6 +40,13 @@ int main(void) {
         /* A cap can split a run of equal matches well before a sentinel. */
         for (int j = 1; j < N; ++j) d[j] = STEP;
         check(d, N, bwd);
+
+        /* Starting at haplotype 32 with a cap of 45, take a full jump to
+         * edge 59, then stop at edge 77 before the next worse edge at 91. */
+        int direction = bwd ? 1 : -1;
+        for (int j = 33; j < 59; ++j) d[j] = STEP + 2 * direction;
+        for (int j = 59; j < 91; ++j) d[j] = STEP + direction;
+        check(d, N, bwd);
     }
     puts("PASS PBWT neighbour intervals");
     return 0;
