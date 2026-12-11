@@ -17,6 +17,7 @@ To check fast-beagle, run `tests/check-oracle.sh build/beagle`.
 `tests/fetch-fixtures.sh` downloads Beagle's public test data and release jars, verifies checksums, and derives the fixtures that the case tables run. The fixtures include:
 
 - the reference/target split
+- a 5,068-sample reference alternating GT-only rows with rows that also carry DS and GL, so the Java traces check both parsing paths in a single block
 - chrX with haploid samples
 - multiallelic markers
 - missing genotypes
@@ -71,6 +72,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
   - lines with too few or too many fields
   - no map for the target's chromosome
 - a one-character non-ASCII GT allele
+- fixed-width reference rows whose last sample has an invalid allele, an unphased or missing genotype, or a different ploidy from the first row
 - a gzip target cut short in the block of 1024 lines that holds a malformed line. Both tools must report the read error, because Beagle reads a whole block before it parses any of it.
 - a bref3 SNV allele code whose permutation index is negative
 - a bref3 header whose sample count overflows when doubled. This case runs for the C build only, because the jar's result depends on its heap size.
@@ -100,6 +102,7 @@ The check builds `build/beagle-piece1` with one marker per work item. It runs `b
 - `make check-block-reader` forces a published batch to be consumed and refilled with EOF before the parser resumes. The parser must still publish the EOF sentinel (`tests/vcf/block_reader_test.c`).
 - `make check-sliding-window` cuts windows from in-memory target records through `sliding_window_open_its` and checks each window's records, overlap and splice indices, and the chromosome break, against literal values (`tests/vcf/sliding_window_test.c`).
 - `make check-hmm-updater` steps one to six HMM lanes of distinct lengths through `hmm_fwd_lanes` and `hmm_bwd_lanes`, in and out of place, and requires every value and sum to equal the scalar form of `HmmUpdater.fwdUpdate` and `bwdUpdate` bit for bit (`tests/phase/hmm_updater_test.c`). The inputs span 26 binary orders of magnitude, so a changed summation order changes the sum's bits.
+- `make check-pbwt-neighbors` compares both ends of each forward and backward PBWT candidate interval with the one-edge scan. It covers all arrangements of four match lengths on up to eight haplotypes and every candidate limit on a 128-haplotype tie (`tests/phase/pbwt_neighbors_test.c`).
 - `make check-pbwt-storage` compares both directions of the sample-ordered neighbour table with an independent search over equal sequences. It covers direct writes, full and partial tiles, uneven batches, more threads than steps and panels with and without reference haplotypes.
 - `make check-records`: `tests/output/record_fixture.c` writes 20 items of phased, imputed, genotyped, haploid and multiallelic records through `window_writer_print_records`, then 1013 phased records through `window_writer_print_phased`, with no BGEN and in both `bgen=` modes at 1 and 4 threads. At 4 threads both runs wrap the ring of 8 record slots, so records are built into slots that earlier items used. `tests/check_records.py` requires the same VCF from all six runs and the same BGEN files at both thread counts, the expected VCF fields from every item, and every phased row in marker order with the genotypes the fixture's allele function gives. It also requires phased BGEN probabilities captured before the VCF rounds them.
 - `make check-tracker` tests the composite haplotype tracker in `src/beagleutil/comp_hap_queue.c` through the interface every caller uses. Its cases fix the order in which segments with equal keys leave the heap, which must match `java.util.PriorityQueue` on offer and on poll (`tests/beagleutil/tracker_test.c`).
@@ -160,7 +163,7 @@ The live checks need `PLINK2` naming the pinned plink2 binary, and fail without 
 
 ## Sanitizers
 
-`tests/check-sanitizers.sh` builds `build/beagle` and the unit tests of `make check-bgen-unit`, `make check-records`, `make check-tracker`, `make check-markers`, `make check-line-reader`, `make check-block-reader`, `make check-sliding-window`, `make check-hmm-updater` and `make check-pbwt-storage` with AddressSanitizer and UndefinedBehaviorSanitizer in `build/san`. It runs those tests. It then runs every oracle case at 1 and 2 threads as VCF only, with `bgen=plink2` and with `bgen=phased`. The `bgen=plink2` runs skip the cases tagged `nonautosome`, and the `bgen=phased` runs skip the cases tagged `nonfinite`. The runs go `SAN_JOBS` at a time, default the CPU count, and print in table order once every run ends. Every run must exit 0 with the oracle hash and no sanitizer report.
+`tests/check-sanitizers.sh` builds `build/beagle` and the unit tests of `make check-bgen-unit`, `make check-records`, `make check-tracker`, `make check-markers`, `make check-line-reader`, `make check-block-reader`, `make check-sliding-window`, `make check-hmm-updater`, `make check-pbwt-neighbors` and `make check-pbwt-storage` with AddressSanitizer and UndefinedBehaviorSanitizer in `build/san`. It runs those tests. It then runs every oracle case at 1 and 2 threads as VCF only, with `bgen=plink2` and with `bgen=phased`. The `bgen=plink2` runs skip the cases tagged `nonautosome`, and the `bgen=phased` runs skip the cases tagged `nonfinite`. The runs go `SAN_JOBS` at a time, default the CPU count, and print in table order once every run ends. Every run must exit 0 with the oracle hash and no sanitizer report.
 
 - On Linux, LeakSanitizer also runs, so any memory still allocated at a normal exit fails the check. LeakSanitizer does not support macOS arm64.
 - The build adds `-Wno-pass-failed`. clang cannot vectorise a `#pragma omp simd` loop that holds UndefinedBehaviorSanitizer checks, and `-Werror` would stop the build on its warning. The normal build keeps the warning as an error. GCC ignores the flag.
@@ -254,7 +257,7 @@ Each check belongs to one group, so CI can run the groups as parallel jobs. `GAT
 | Group | Checks |
 | --- | --- |
 | `setup` | `fixtures` and `c-build`. They run in every group, because every other group needs the fixtures and the `bgen`, `trace`, `trace-threads` and C-binary checks need `build/beagle`. |
-| `core` | `gate-tier`, `log-recording`, `make-phase`, `lock-exit`, `jcompat`, `tracker`, `oom`, `interval`, `markers`, `line-reader`, `block-reader`, `sliding-window`, `snv-perms`, `hmm-updater`, `pbwt-storage`, `oracle-c`, `gate-planning`, `failures-c`, `output-failures`, `log-c`, `piece-size`, `bgen-unit`, `records`, `bgen-files`, `vcf-index`, `tbi`, `tla`, `fuzz` and `fuzz-regressions` |
+| `core` | `gate-tier`, `log-recording`, `make-phase`, `lock-exit`, `jcompat`, `tracker`, `oom`, `interval`, `markers`, `line-reader`, `block-reader`, `sliding-window`, `snv-perms`, `hmm-updater`, `pbwt-neighbors`, `pbwt-storage`, `oracle-c`, `gate-planning`, `failures-c`, `output-failures`, `log-c`, `piece-size`, `bgen-unit`, `records`, `bgen-files`, `vcf-index`, `tbi`, `tla`, `fuzz` and `fuzz-regressions` |
 | `bgen` | `bgen` |
 | `java-jar` | `oracle-jar`, `failures-jar` and `log-jar`, which run the released jar |
 | `java-source` | `java-build` and `oracle-source`, which run the Java source |
