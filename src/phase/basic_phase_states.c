@@ -80,13 +80,12 @@ static int copy_final_ref_segs(basic_phase_states *bps) {
 }
 
 static int set_comp_ref_haps(basic_phase_states *bps, int sample) {
-    int h1 = sample << 1;
-    int h2 = h1 | 1;
+    const pbwt_ibs_pair *pairs = pbwt_sample_pairs(bps->ibs, sample);
     comp_hap_tracker_clear(&bps->t);
     for (int step = 0; step < bps->ibs->n_steps; ++step) {
-        int ibs_hap1 = bps->ibs->ibs_haps[step][h1];
+        int ibs_hap1 = pairs[step].hap[0];
         if (ibs_hap1 >= 0) add_ibs_hap(bps, ibs_hap1, step);
-        int ibs_hap2 = bps->ibs->ibs_haps[step][h2];
+        int ibs_hap2 = pairs[step].hap[1];
         if (ibs_hap2 >= 0) add_ibs_hap(bps, ibs_hap2, step);
     }
     if (comp_hap_tracker_size(&bps->t) == 0) fill_q_with_random_haps(bps, sample);
