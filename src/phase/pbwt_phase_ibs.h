@@ -12,9 +12,14 @@
 #define PHASE_PBWT_PHASE_IBS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "phase/coded_steps.h"
 #include "phase/phase_data.h"
+
+typedef struct {
+    int hap[2];
+} pbwt_ibs_pair;
 
 /* For each stage-1 step and target haplotype, one haplotype chosen at random
  * among its nearest PBWT neighbours over the coded steps, excluding its own
@@ -29,8 +34,12 @@ typedef struct {
     int n_candidates;
     int steps_per_batch;
     int n_overlap_steps;
-    int **ibs_haps;   /* [step][target hap] */
+    pbwt_ibs_pair *pairs;      /* [target sample][step] */
 } pbwt_phase_ibs;
+
+static inline const pbwt_ibs_pair *pbwt_sample_pairs(const pbwt_phase_ibs *pi, int sample) {
+    return pi->pairs + (size_t)sample * pi->n_steps;
+}
 
 /* new PbwtPhaseIbs(phaseData, codedSteps, useBwd). Writes trace seam T3d
  * (T3d-<it>-bwd or T3d-<it>-fwd). */

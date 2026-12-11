@@ -23,7 +23,7 @@ mkdir -p "$TSAN"
 rsync -a --delete --exclude build "$ROOT/Makefile" "$ROOT/java" "$ROOT/src" "$ROOT/third_party" "$ROOT/tests" "$TSAN/"
 # make does not rebuild objects when only CFLAGS change.
 make -C "$TSAN" clean > /dev/null
-make -C "$TSAN" CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=thread" build/beagle check-block-reader build/output/bgen_files_fixture \
+make -C "$TSAN" CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=thread" build/beagle check-block-reader check-pbwt-storage build/output/bgen_files_fixture \
   > "$TSAN/make.log" 2>&1 || { echo "FAIL ThreadSanitizer build ($TSAN/make.log)"; exit 1; }
 echo "PASS ThreadSanitizer build"
 OUT=$(mktemp -d)
