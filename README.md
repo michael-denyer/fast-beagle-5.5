@@ -1,13 +1,15 @@
 # Fast Beagle v5.5
 
+<p align="center">
+  <img src="docs/logo.jpg" alt="Fast Beagle 5.5 logo" width="500">
+</p>
+
 ![C11](https://img.shields.io/badge/C-C11-00599C?logo=c&logoColor=white)
 ![Python test scripts](https://img.shields.io/badge/Python-test_scripts-3776AB?logo=python&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-supported-D32F2F?logo=apple&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)
 ![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23048101.svg)](https://doi.org/10.5281/zenodo.23048101)
-
-<img src="docs/logo.jpg" width="144" align="right" alt="Beagle with a DNA helix">
 
 **1.5× to over 3× faster, with over 2× less CPU time and up to 3.5× less memory than Java Beagle 5.5**, and byte-identical output. The gain grows with scale, from a 321-sample public benchmark to a production imputation of about 100,000 samples. [Performance](docs/perf-baseline.md) has every run.
 
