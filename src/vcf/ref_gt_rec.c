@@ -11,6 +11,7 @@
  */
 #include "vcf/ref_gt_rec.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,64 @@
 #include "vcf/gt_parse.h"
 #include "vcf/vcf_it.h"
 
+/* VcfRecGTParser.nonMajRefIndices keeps the lower allele on a tie. */
+static void init_hap_lists(ref_gt_rec *rec, int n_alleles, int n_haps, const int *counts) {
+    int major = 0;
+    for (int a = 1; a < n_alleles; ++a) {
+        if (counts[a] > counts[major]) major = a;
+    }
+    rec->kind = n_alleles == 2 ? REF_TWO_ALLELE : REF_ALLELE;
+    rec->n_haps = n_haps;
+    rec->major_allele = major;
+    rec->hap_list_len = util_malloc((size_t)n_alleles * sizeof *rec->hap_list_len);
+    rec->hap_lists = util_malloc((size_t)n_alleles * sizeof *rec->hap_lists);
+    for (int a = 0; a < n_alleles; ++a) {
+        rec->hap_list_len[a] = a == major ? 0 : counts[a];
+        rec->hap_lists[a] = a == major ? NULL : util_malloc((size_t)counts[a] * sizeof(int));
+    }
+}
+
+/* Try only phased diploid GT rows with no skipped samples. Validate while
+ * counting, leaving the cursor untouched so the general parser still reports
+ * the first error in Java's order. */
+static bool parse_biallelic_row(ref_gt_rec *rec, const gt_fields *f) {
+    const samples *smp = &f->h->samples;
+    int n = smp->n;
+    /* gt_fields_init found the ninth tab. Check the FORMAT field immediately
+     * before it and include that tab in the first four-byte column. */
+    const char *cols = f->rec + f->tab;
+    if (n > INT_MAX / 2 || f->h->n_header_fields - 9 != n
+            || f->len - (size_t)f->tab != (size_t)n * 4
+            || memcmp(cols - 3, "\tGT", 3) != 0) return false;
+
+    int alt_count = 0;
+    int invalid = 0;
+    for (int s = 0; s < n; ++s) {
+        const char *c = cols + (size_t)s * 4;
+        invalid |= !smp->is_diploid[s];
+        invalid |= c[0] != '\t';
+        invalid |= c[2] != '|';
+        invalid |= c[1] != '0' && c[1] != '1';
+        invalid |= c[3] != '0' && c[3] != '1';
+        alt_count += (c[1] == '1') + (c[3] == '1');
+    }
+    if (invalid) return false;
+
+    int counts[] = {2 * n - alt_count, alt_count};
+    init_hap_lists(rec, 2, 2 * n, counts);
+    int minor = 1 - rec->major_allele;
+    if (counts[minor] == 0) return true;
+    int *haps = rec->hap_lists[minor];
+    char digit = '0' + minor;
+    int k = 0;
+    for (int s = 0; s < n; ++s) {
+        const char *c = cols + (size_t)s * 4;
+        if (c[1] == digit) haps[k++] = 2 * s;
+        if (c[3] == digit) haps[k++] = 2 * s + 1;
+    }
+    return true;
+}
+
 void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_header *h) {
     memset(rec, 0, sizeof *rec);
     marker_parse(&rec->marker, line, len);
@@ -29,6 +88,7 @@ void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_h
     int n_alleles = marker_n_alleles(&rec->marker);
     gt_fields f;
     gt_fields_init(&f, line, len, h, &rec->marker, true);
+    if (n_alleles == 2 && parse_biallelic_row(rec, &f)) return;
 
     /* VcfRecGTParser.phasedAlleles: here the alleles are parsed before the ploidy check. */
     int n_haps = smp->n << 1;
@@ -64,27 +124,14 @@ void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_h
     int *counts = util_malloc((size_t)n_alleles * sizeof *counts);
     memset(counts, 0, (size_t)n_alleles * sizeof *counts);
     for (int j = 0; j < n_haps; ++j) ++counts[alleles[j]];
-    int major = 0;
-    for (int a = 1; a < n_alleles; ++a) {
-        if (counts[a] > counts[major]) major = a;
-    }
-    rec->hap_list_len = util_malloc((size_t)n_alleles * sizeof *rec->hap_list_len);
-    rec->hap_lists = util_malloc((size_t)n_alleles * sizeof *rec->hap_lists);
-    for (int a = 0; a < n_alleles; ++a) {
-        rec->hap_list_len[a] = a == major ? 0 : counts[a];
-        rec->hap_lists[a] = a == major ? NULL : util_malloc((size_t)counts[a] * sizeof(int));
-    }
+    init_hap_lists(rec, n_alleles, n_haps, counts);
     memset(counts, 0, (size_t)n_alleles * sizeof *counts);
     for (int j = 0; j < n_haps; ++j) {
         int a = alleles[j];
-        if (a != major) rec->hap_lists[a][counts[a]++] = j;
+        if (a != rec->major_allele) rec->hap_lists[a][counts[a]++] = j;
     }
     free(counts);
     free(alleles);
-
-    rec->kind = n_alleles == 2 ? REF_TWO_ALLELE : REF_ALLELE;
-    rec->n_haps = n_haps;
-    rec->major_allele = major;
 }
 
 seq_group *seq_group_new(int n_haps, int n_seq) {

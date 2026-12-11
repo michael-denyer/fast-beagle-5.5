@@ -17,6 +17,7 @@ To check fast-beagle, run `tests/check-oracle.sh build/beagle`.
 `tests/fetch-fixtures.sh` downloads Beagle's public test data and release jars, verifies checksums, and derives the fixtures that the case tables run. The fixtures include:
 
 - the reference/target split
+- a 5,068-sample reference alternating GT-only rows with rows that also carry DS and GL, so the Java traces check both parsing paths in a single block
 - chrX with haploid samples
 - multiallelic markers
 - missing genotypes
@@ -71,6 +72,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
   - lines with too few or too many fields
   - no map for the target's chromosome
 - a one-character non-ASCII GT allele
+- fixed-width reference rows whose last sample has an invalid allele, an unphased or missing genotype, or a different ploidy from the first row
 - a gzip target cut short in the block of 1024 lines that holds a malformed line. Both tools must report the read error, because Beagle reads a whole block before it parses any of it.
 - a bref3 SNV allele code whose permutation index is negative
 - a bref3 header whose sample count overflows when doubled. This case runs for the C build only, because the jar's result depends on its heap size.

@@ -51,3 +51,4 @@ gt-rare   81f328aed13131ef  -           gt=@test.rare.vcf.gz
 # Imputation with err=0 that leaves every state probability 0, so the imputed
 # marker has AF=NaN, which Beagle writes as NaN.
 imp-nan   1ef6ecf428b6683a  nonfinite   ref=@ref.nan.vcf.gz gt=@target.nan.vcf.gz err=0
+imp-ref-excls 2a628237317a4893  -       ref=@ref.excls.vcf.gz gt=@target.nan.vcf.gz excludesamples=@exclude.ref.samples
