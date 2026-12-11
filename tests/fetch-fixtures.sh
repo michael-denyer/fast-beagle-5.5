@@ -203,8 +203,11 @@ gzip -dc test.vcf.gz | awk '/^#/ {print; next} {
 
 # A reference of 28 copies of the 181 reference samples (more than 10,000
 # haplotypes) over the first 300 markers, with the 10 targets on those markers.
+# Alternate GT-only rows with the original FORMAT fields so the Java trace
+# checks both reference parsing paths within the same block.
 gzip -dc ref.vcf.gz | awk 'BEGIN {OFS="\t"} /^##/ {print; next} {
   if (!/^#CHROM/ && ++n > 300) next
+  if (n % 2 == 1) for (c = 9; c <= NF; c++) sub(/:.*/, "", $c)
   line = $1; for (c = 2; c <= 9; c++) line = line OFS $c
   for (k = 1; k <= 28; k++) for (c = 10; c <= NF; c++) line = line OFS (/^#CHROM/ ? $c "_" k : $c)
   print line }' | gzip > ref.big.vcf.gz
@@ -301,6 +304,17 @@ edge_header() {
   printf '20\t2000\t.\tA\tC\t.\tPASS\t.\tGT\t0|1\t1|0\n'
   printf '20\t3000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\n'
 } | gzip > ref.nan.vcf.gz
+
+# The excluded middle sample has an invalid allele at the imputed marker.
+# The last sample carries the ALT haplotypes that the target should copy.
+{
+  printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tR1\tR_SKIP\tR2\n'
+  printf '20\t1000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\t1|1\n'
+  printf '20\t2000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t1|2\t1|1\n'
+  printf '20\t3000\t.\tA\tC\t.\tPASS\t.\tGT\t0|0\t0|0\t1|1\n'
+} | gzip > ref.excls.vcf.gz
+printf 'R_SKIP\n' > exclude.ref.samples
 
 # Paths relative to the checkout let a complete cache move between worktrees.
 # Publish only after every generator and checksum above has succeeded.

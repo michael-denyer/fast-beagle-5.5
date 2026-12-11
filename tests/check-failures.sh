@@ -64,6 +64,18 @@ gzip -dc "$DATA/target.vcf.gz" | LC_ALL=C awk 'BEGIN {OFS = "\t"} /^#/ {print; n
   !done {$10 = sprintf("%c%c", 217, 161) substr($10, 2); done = 1} {print}' | gzip > "$OUT/one-char.vcf.gz"
 check one-char-allele "ERROR: Invalid allele [$(printf '\331\241')]" gt="$OUT/one-char.vcf.gz" out="$OUT/one-char-out"
 
+# The middle row has exactly four bytes per sample including the tab, but
+# the last genotype must still be checked against the marker and header.
+bad_ref_gt() {  # name first-and-last-gt middle-gt message
+  gzip -dc "$DATA/ref.nan.vcf.gz" | awk -v outer="$2" -v middle="$3" 'BEGIN {OFS="\t"}
+    !/^#/ {$11 = $2 == 2000 ? middle : outer} {print}' | gzip > "$OUT/$1.ref.vcf.gz"
+  ABSENT="$OUT/$1.vcf.gz" check "$1" "$4" ref="$OUT/$1.ref.vcf.gz" gt="$DATA/target.nan.vcf.gz" out="$OUT/$1"
+}
+bad_ref_gt ref-invalid '0|0' '1|2' 'ERROR: Invalid allele [2] at character 32'
+bad_ref_gt ref-unphased '0|0' '1/0' 'ERROR: unphased or missing genotype for reference sample R2'
+bad_ref_gt ref-missing '0|0' '0|.' 'ERROR: unphased or missing genotype for reference sample R2'
+bad_ref_gt ref-ploidy '0' '1|0' 'Reference sample R2 has an inconsistent number of alleles. The first genotype is haploid'
+
 # VcfIt reads a block of 1024 lines before it parses them, so when the stream
 # ends early inside the block that holds a bad line, the read error comes first.
 awk 'BEGIN {
