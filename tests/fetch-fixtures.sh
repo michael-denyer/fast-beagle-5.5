@@ -203,8 +203,11 @@ gzip -dc test.vcf.gz | awk '/^#/ {print; next} {
 
 # A reference of 28 copies of the 181 reference samples (more than 10,000
 # haplotypes) over the first 300 markers, with the 10 targets on those markers.
+# Alternate GT-only rows with the original FORMAT fields so the Java trace
+# checks both reference parsing paths within the same block.
 gzip -dc ref.vcf.gz | awk 'BEGIN {OFS="\t"} /^##/ {print; next} {
   if (!/^#CHROM/ && ++n > 300) next
+  if (n % 2 == 1) for (c = 9; c <= NF; c++) sub(/:.*/, "", $c)
   line = $1; for (c = 2; c <= 9; c++) line = line OFS $c
   for (k = 1; k <= 28; k++) for (c = 10; c <= NF; c++) line = line OFS (/^#CHROM/ ? $c "_" k : $c)
   print line }' | gzip > ref.big.vcf.gz
