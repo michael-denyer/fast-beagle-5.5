@@ -47,50 +47,85 @@ static int select_hap(const pbwt_phase_ibs *pi, int step, const int *a, int i, i
     return -1;
 }
 
-static int *bwd_ibs_haps(const pbwt_phase_ibs *pi, int step, const int *a, int *d) {
-    jrandom r;
-    jrandom_init(&r, jrandom_seed_plus(phase_data_seed(pi->pd), step));
-    int n_haps = pi->pd->fpd->n_haps;
-    int *selected = util_malloc((size_t)pi->n_targ_haps * sizeof *selected);
-    d[0] = d[n_haps] = step - 2;
-    for (int i = 0; i < n_haps; ++i) {
-        if (a[i] >= pi->n_targ_haps) continue;
-        int u = i;
-        int v = i + 1;
-        int u_next_match_end = d[u];
-        int v_next_match_end = d[v];
-        while (v - u < pi->n_candidates && (step <= u_next_match_end || step <= v_next_match_end)) {
-            if (u_next_match_end <= v_next_match_end) {
-                v_next_match_end = min_int(d[++v], v_next_match_end);
-            } else {
-                u_next_match_end = min_int(d[--u], u_next_match_end);
-            }
+typedef struct {
+    int u, v;   /* [u, v) in PBWT order */
+} hap_interval;
+
+/* Beagle's one-edge-at-a-time search. */
+static hap_interval scan_interval(const int *d, int i, int step, int limit, bool bwd) {
+    int u = i, v = i + 1;
+    int left = d[u], right = d[v];
+    if (bwd) {
+        while (v - u < limit && (step <= left || step <= right)) {
+            if (left <= right) right = min_int(d[++v], right);
+            else left = min_int(d[--u], left);
         }
-        selected[a[i]] = select_hap(pi, step, a, i, u, v, &r);
+    } else {
+        while (v - u < limit && (left <= step || right <= step)) {
+            if (right <= left) right = max_int(d[++v], right);
+            else left = max_int(d[--u], left);
+        }
     }
-    return selected;
+    return (hap_interval){u, v};
 }
 
-static int *fwd_ibs_haps(const pbwt_phase_ibs *pi, int step, const int *a, int *d) {
+typedef struct {
+    int left, right;   /* distances to the first strictly worse edges */
+} edge_jumps;
+
+/* A later match end is better backward, an earlier start forward. */
+static bool as_good(int a, int b, bool bwd) {
+    return bwd ? a >= b : a <= b;
+}
+
+/* Skip an already measured run when its first edge is at least as good
+ * as d[i]. Each pass is linear, since a skipped edge is never visited again. */
+static void build_jumps(const int *d, int n, bool bwd, edge_jumps *jumps) {
+    for (int i = 1; i < n; ++i) {
+        int j = i - 1;
+        while (j > 0 && as_good(d[j], d[i], bwd)) j -= jumps[j].left;
+        jumps[i].left = i - j;
+    }
+    for (int i = n - 1; i > 0; --i) {
+        int j = i + 1;
+        while (j < n && as_good(d[j], d[i], bwd)) j += jumps[j].right;
+        jumps[i].right = j - i;
+    }
+}
+
+/* The scan chooses the better side (right on ties) until its bound
+ * worsens. A full jump lands on the new bound. A partial one fills the
+ * interval. Neither sentinel can pass the step test. */
+static hap_interval jump_interval(const int *d, int i, int step, int limit, bool bwd, const edge_jumps *jumps) {
+    int u = i, v = i + 1;
+    while (v - u < limit) {
+        int room = limit - (v - u);
+        if (as_good(d[v], d[u], bwd)) {
+            if (!as_good(d[v], step, bwd)) break;
+            v += min_int(room, jumps[v].right);
+        } else {
+            if (!as_good(d[u], step, bwd)) break;
+            u -= min_int(room, jumps[u].left);
+        }
+    }
+    return (hap_interval){u, v};
+}
+
+static int *ibs_haps(const pbwt_phase_ibs *pi, const pbwt_batch *pb, edge_jumps *jumps) {
+    int n = pb->cs->n_haps;
+    int step = pb->step;
+    int *d = pb->d;
+    const int *a = pb->a;
+    d[0] = d[n] = pb->bwd ? step - 2 : step + 2;
+    if (jumps) build_jumps(d, n, pb->bwd, jumps);
     jrandom r;
     jrandom_init(&r, jrandom_seed_plus(phase_data_seed(pi->pd), step));
-    int n_haps = pi->pd->fpd->n_haps;
     int *selected = util_malloc((size_t)pi->n_targ_haps * sizeof *selected);
-    d[0] = d[n_haps] = step + 2;
-    for (int i = 0; i < n_haps; ++i) {
+    for (int i = 0; i < n; ++i) {
         if (a[i] >= pi->n_targ_haps) continue;
-        int u = i;
-        int v = i + 1;
-        int u_next_match_start = d[u];
-        int v_next_match_start = d[v];
-        while (v - u < pi->n_candidates && (u_next_match_start <= step || v_next_match_start <= step)) {
-            if (v_next_match_start <= u_next_match_start) {
-                v_next_match_start = max_int(d[++v], v_next_match_start);
-            } else {
-                u_next_match_start = max_int(d[--u], u_next_match_start);
-            }
-        }
-        selected[a[i]] = select_hap(pi, step, a, i, u, v, &r);
+        hap_interval s = jumps ? jump_interval(d, i, step, pi->n_candidates, pb->bwd, jumps)
+                               : scan_interval(d, i, step, pi->n_candidates, pb->bwd);
+        selected[a[i]] = select_hap(pi, step, a, i, s.u, s.v, &r);
     }
     return selected;
 }
@@ -134,10 +169,15 @@ static void batch_task(void *worker, int b) {
     const batch_job *job = worker;
     pbwt_batch pb;
     pbwt_batch_init(&pb, job->data, job->pi->cs, b, job->use_bwd);
+    /* Building both tables pays off only when many long scans share them. */
+    const int min_jump_candidates = 45;
+    int n = pb.cs->n_haps;
+    bool use_jumps = n == job->pi->n_targ_haps && job->pi->n_candidates >= min_jump_candidates;
+    edge_jumps *jumps = use_jumps ? util_malloc((size_t)n * sizeof *jumps) : NULL;
     while (pbwt_batch_next(&pb)) {
-        job->pi->ibs_haps[pb.step] = job->use_bwd ? bwd_ibs_haps(job->pi, pb.step, pb.a, pb.d)
-                                                  : fwd_ibs_haps(job->pi, pb.step, pb.a, pb.d);
+        job->pi->ibs_haps[pb.step] = ibs_haps(job->pi, &pb, jumps);
     }
+    free(jumps);
     pbwt_batch_free(&pb);
 }
 
