@@ -25,7 +25,7 @@ typedef struct {
     int n_markers;
     int max_states;
     basic_phase_states states;
-    uint8_t ***al_match;       /* [2][marker][state] */
+    uint8_t *al_match[2];      /* per haplotype, n_markers rows of max_states */
     float *fwd[2];             /* per haplotype */
     float *bwd[2];
     float *block_end_bwd[2];   /* [block][state]: the backward values at each block's last marker */

@@ -29,10 +29,8 @@ void hmm_param_data_init(hmm_param_data *hpd, const pbwt_phase_ibs *ibs) {
     hpd->n_markers = n;
     hpd->max_states = max_states;
     basic_phase_states_init(&hpd->states, ibs, max_states);
-    hpd->al_match = util_malloc(2 * sizeof *hpd->al_match);
     for (int i = 0; i < 2; ++i) {
-        hpd->al_match[i] = util_malloc((size_t)n * sizeof **hpd->al_match);
-        for (int m = 0; m < n; ++m) hpd->al_match[i][m] = util_malloc((size_t)max_states);
+        hpd->al_match[i] = util_malloc((size_t)n * max_states);
         hpd->fwd[i] = util_malloc(row_bytes);
         hpd->bwd[i] = util_malloc(row_bytes);
         hpd->block_end_bwd[i] = util_malloc(n_blocks * row_bytes);
@@ -53,7 +51,6 @@ void hmm_param_data_init(hmm_param_data *hpd, const pbwt_phase_ibs *ibs) {
 
 void hmm_param_data_free(hmm_param_data *hpd) {
     for (int i = 0; i < 2; ++i) {
-        for (int m = 0; m < hpd->n_markers; ++m) free(hpd->al_match[i][m]);
         free(hpd->al_match[i]);
         free(hpd->fwd[i]);
         free(hpd->bwd[i]);
@@ -63,7 +60,6 @@ void hmm_param_data_free(hmm_param_data *hpd) {
         free(hpd->state[i]);
         free(hpd->discord[i]);
     }
-    free(hpd->al_match);
     free(hpd->hap2_mismatch);
     free(hpd->hap2_switch);
     basic_phase_states_free(&hpd->states);
@@ -120,8 +116,9 @@ static void fwd_values(hmm_param_data *hpd, int i, float p_switch, const float *
  * any of the second. */
 static void fwd_update(hmm_param_data *hpd, int m, float *const bwd_m[2], int n_states, float sum[2], float h_factor) {
     float p_switch = hpd->pd->p_recomb[m];
-    fwd_values(hpd, 0, p_switch, bwd_m[0], hpd->al_match[0][m], n_states, sum[0]);
-    fwd_values(hpd, 1, p_switch, bwd_m[1], hpd->al_match[1][m], n_states, sum[1]);
+    size_t offset = (size_t)m * hpd->max_states;
+    fwd_values(hpd, 0, p_switch, bwd_m[0], hpd->al_match[0] + offset, n_states, sum[0]);
+    fwd_values(hpd, 1, p_switch, bwd_m[1], hpd->al_match[1] + offset, n_states, sum[1]);
     const float *restrict f0 = hpd->fwd[0], *restrict j0 = hpd->joint[0], *restrict s0 = hpd->state[0], *restrict d0 = hpd->discord[0];
     const float *restrict f1 = hpd->fwd[1], *restrict j1 = hpd->joint[1], *restrict s1 = hpd->state[1], *restrict d1 = hpd->discord[1];
     float fwd_sum0 = 0.0f, joint_sum0 = 0.0f, state_sum0 = 0.0f, mismatch_sum0 = 0.0f;
@@ -151,7 +148,7 @@ static void fwd_update(hmm_param_data *hpd, int m, float *const bwd_m[2], int n_
 static void get_param_data(hmm_param_data *hpd, int n_states) {
     int n = hpd->n_markers;
     const float *p_recomb = hpd->pd->p_recomb;
-    uint8_t **al_match0 = hpd->al_match[0], **al_match1 = hpd->al_match[1];
+    const uint8_t *al_match0 = hpd->al_match[0], *al_match1 = hpd->al_match[1];
     size_t row = (size_t)hpd->max_states;
     size_t row_bytes = (size_t)n_states * sizeof *hpd->bwd[0];
     for (int i = 0; i < 2; ++i) {
@@ -159,8 +156,9 @@ static void get_param_data(hmm_param_data *hpd, int n_states) {
     }
     for (int m = n - 1; m >= 0; --m) {
         if (m < n - 1) {
-            hmm_lane lanes[2] = {{NULL, hpd->bwd[0], al_match0[m + 1], hpd->em_probs, NULL, p_recomb[m + 1], n_states},
-                    {NULL, hpd->bwd[1], al_match1[m + 1], hpd->em_probs, NULL, p_recomb[m + 1], n_states}};
+            size_t offset = (size_t)(m + 1) * row;
+            hmm_lane lanes[2] = {{NULL, hpd->bwd[0], al_match0 + offset, hpd->em_probs, NULL, p_recomb[m + 1], n_states},
+                    {NULL, hpd->bwd[1], al_match1 + offset, hpd->em_probs, NULL, p_recomb[m + 1], n_states}};
             hmm_bwd_lanes(lanes, 2);
         }
         if (m == n - 1 || (m + 1) % BWD_BLOCK == 0) {
@@ -181,8 +179,9 @@ static void get_param_data(hmm_param_data *hpd, int n_states) {
             float *bwd_m[2] = {hpd->block_bwd[0] + (size_t)(m - start) * row, hpd->block_bwd[1] + (size_t)(m - start) * row};
             memcpy(bwd_m[0], bwd_m[0] + row, row_bytes);
             memcpy(bwd_m[1], bwd_m[1] + row, row_bytes);
-            hmm_lane lanes[2] = {{NULL, bwd_m[0], al_match0[m + 1], hpd->em_probs, NULL, p_recomb[m + 1], n_states},
-                    {NULL, bwd_m[1], al_match1[m + 1], hpd->em_probs, NULL, p_recomb[m + 1], n_states}};
+            size_t offset = (size_t)(m + 1) * row;
+            hmm_lane lanes[2] = {{NULL, bwd_m[0], al_match0 + offset, hpd->em_probs, NULL, p_recomb[m + 1], n_states},
+                    {NULL, bwd_m[1], al_match1 + offset, hpd->em_probs, NULL, p_recomb[m + 1], n_states}};
             hmm_bwd_lanes(lanes, 2);
         }
         for (int m = start; m < end; ++m) {

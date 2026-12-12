@@ -150,14 +150,15 @@ static inline __attribute__((always_inline)) void set_mismatch(column_cursor *cc
     }
 }
 
-int basic_phase_states_ibs_states(basic_phase_states *bps, int sample, uint8_t ***mismatch) {
+int basic_phase_states_ibs_states(basic_phase_states *bps, int sample, uint8_t *const mismatch[2]) {
     int n_comp_haps = set_comp_ref_haps(bps, sample);
     const int *hap_bits = bps->ibs->pd->fpd->stage1_hap_bits;
     const uint64_t *hap1 = bps->ibs->cs->haps[sample << 1];
     const uint64_t *hap2 = bps->ibs->cs->haps[(sample << 1) | 1];
     column_cursor cc = {bps, n_comp_haps, -1};
     for (int m = 0; m < bps->n_markers; ++m) {
-        set_mismatches(&cc, hap1, hap2, hap_bits[m], hap_bits[m + 1], mismatch[0][m], mismatch[1][m]);
+        size_t offset = (size_t)m * bps->max_states;
+        set_mismatches(&cc, hap1, hap2, hap_bits[m], hap_bits[m + 1], mismatch[0] + offset, mismatch[1] + offset);
     }
     return n_comp_haps;
 }

@@ -34,11 +34,10 @@ typedef struct {
 } basic_phase_states;
 
 void basic_phase_states_init(basic_phase_states *bps, const pbwt_phase_ibs *ibs, int max_states);
-/* BasicPhaseStates.ibsStates(sample, nMismatches): fills mismatch[0][m][j]
- * and mismatch[1][m][j] with whether composite haplotype j differs from the
- * sample's first and second haplotype at stage-1 marker m. Returns the number
- * of states. */
-int basic_phase_states_ibs_states(basic_phase_states *bps, int sample, uint8_t ***mismatch);
+/* BasicPhaseStates.ibsStates(sample, nMismatches): each haplotype's mismatch
+ * buffer has one row of max_states per stage-1 marker. Entry j says whether
+ * composite haplotype j differs at that marker. Returns the number of states. */
+int basic_phase_states_ibs_states(basic_phase_states *bps, int sample, uint8_t *const mismatch[2]);
 /* BasicPhaseStates.ibsStates(mc, refAtMissingGT, nMismatches): for each of
  * the sample's clusters c, mismatch[0][c][j] says whether composite haplotype
  * j differs from a homozygous cluster, and mismatch[1] and mismatch[2] whether
