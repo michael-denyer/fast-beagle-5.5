@@ -1,7 +1,7 @@
 # Fast Beagle v5.5
 
 <p align="center">
-  <img src="docs/logo.jpg" alt="Fast Beagle 5.5 logo" width="500">
+  <img src="docs/logo.jpg" alt="Fast Beagle 5.5 logo" width="360">
 </p>
 
 ![C11](https://img.shields.io/badge/C-C11-00599C?logo=c&logoColor=white)
