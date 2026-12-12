@@ -56,8 +56,10 @@ void pbwt_ibs_data_init(pbwt_ibs_data *d, const phase_data *pd, int n_steps) {
 }
 
 static void advance(pbwt_batch *b, int j) {
-    if (b->bwd) pbwt_div_updater_bwd(&b->u, b->cs->hap_to_seq[j], b->cs->n_seq[j], j, b->a, b->d);
-    else pbwt_div_updater_fwd(&b->u, b->cs->hap_to_seq[j], b->cs->n_seq[j], j, b->a, b->d);
+    const int *seq = coded_steps_ids(b->cs, j, b->seq);
+    int n_seq = b->cs->rows[j].n_seq;
+    if (b->bwd) pbwt_div_updater_bwd(&b->u, seq, n_seq, j, b->a, b->d);
+    else pbwt_div_updater_fwd(&b->u, seq, n_seq, j, b->a, b->d);
 }
 
 /* The batch and buffer bounds are PbwtIbsData.startStep, endStep,
@@ -70,6 +72,7 @@ void pbwt_batch_init(pbwt_batch *b, const pbwt_ibs_data *data, const coded_steps
     b->bwd = bwd;
     b->a = util_malloc((size_t)n * sizeof *b->a);
     b->d = util_malloc(((size_t)n + 1) * sizeof *b->d);
+    b->seq = util_malloc((size_t)n * sizeof *b->seq);
     pbwt_div_updater_init(&b->u, n);
     for (int h = 0; h < n; ++h) b->a[h] = h;
     if (bwd) {
@@ -97,6 +100,7 @@ bool pbwt_batch_next(pbwt_batch *b) {
 
 void pbwt_batch_free(pbwt_batch *b) {
     pbwt_div_updater_free(&b->u);
+    free(b->seq);
     free(b->d);
     free(b->a);
 }

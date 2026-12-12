@@ -42,6 +42,7 @@ typedef struct {
     int stop;
     int *a;   /* prefix array */
     int *d;   /* divergence array, n_haps + 1 entries */
+    int *seq; /* one expanded row, private to this batch */
     pbwt_div_updater u;
 } pbwt_batch;
 

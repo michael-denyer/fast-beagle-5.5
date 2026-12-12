@@ -277,6 +277,7 @@ void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd) {
     lf->n_targ_haps = fpd_n_targ_haps(pd->fpd);
     lf->fwd = ibs_haps(pd, &lf->cs, false);
     lf->bwd = ibs_haps(pd, &lf->cs, true);
+    coded_steps_free_rows(&lf->cs);
     if (trace_on()) {
         trace_line("T4a", "stage2\t%d", pd->it);
         trace_haps("fwd", lf->fwd, lf->n_steps, lf->n_targ_haps);

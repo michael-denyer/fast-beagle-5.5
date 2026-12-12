@@ -154,6 +154,7 @@ void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
     coded_steps_init(&cs, pd);
     pbwt_phase_ibs ibs;
     pbwt_phase_ibs_init(&ibs, pd, &cs, (pd->it & 1) == 0);
+    coded_steps_free_rows(&cs);
     if (pd->par->em) {
         jrandom r;
         jrandom_init(&r, phase_data_seed(pd));

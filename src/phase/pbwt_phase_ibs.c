@@ -157,15 +157,18 @@ static void trace(const pbwt_phase_ibs *pi, bool use_bwd, const pbwt_ibs_data *e
     trace_line(seam, "ibs\t%d\t%s\t%d\t%d\t%d", pd->it, use_bwd ? "true" : "false", pi->n_candidates,
             pi->steps_per_batch, pi->n_overlap_steps);
     kstring_t s = {0, 0, NULL};
+    int *scratch = util_malloc((size_t)cs->n_haps * sizeof *scratch);
     for (int j = 0; j < cs->n_steps; ++j) {
+        const int *seq = coded_steps_ids(cs, j, scratch);
         s.l = 0;
-        ksprintf(&s, "code\t%d\t%d\t", j, cs->n_seq[j]);
+        ksprintf(&s, "code\t%d\t%d\t", j, cs->rows[j].n_seq);
         for (int h = 0; h < cs->n_haps; ++h) {
             if (h > 0) kputc(',', &s);
-            kputw(cs->hap_to_seq[j][h], &s);
+            kputw(seq[h], &s);
         }
         trace_line(seam, "%s", s.s);
     }
+    free(scratch);
     int n_samples = pd->n_samples;
     if (extra_fwd) {
         /* Java also traces the forward search at iteration zero. Stream it

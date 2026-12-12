@@ -4,13 +4,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "blbutil/bit_array.h"
 #include "phase/pbwt_ibs_data.h"
 #include "phase/pbwt_phase_ibs.h"
 
 enum { TARGETS = 25, MAX_HAPS = 64, MAX_STEPS = 1541 };
 
 static int expected(const pbwt_batch *pb, int i, jrandom *r) {
-    const int *seq = pb->cs->hap_to_seq[pb->step];
+    const uint8_t *seq = pb->cs->rows[pb->step].ids;
     int hap = pb->a[i];
     int first = i, end = i + 1;
     while (first > 0 && seq[pb->a[first - 1]] == seq[hap]) --first;
@@ -26,20 +27,22 @@ static int expected(const pbwt_batch *pb, int i, jrandom *r) {
 }
 
 static void check(int n_steps, int threads, int n_haps, bool bwd) {
-    static int values[MAX_STEPS][MAX_HAPS], *rows[MAX_STEPS], sizes[MAX_STEPS], ends[MAX_STEPS];
+    static uint8_t values[MAX_STEPS][MAX_HAPS];
+    static coded_step rows[MAX_STEPS];
+    static int ends[MAX_STEPS];
     jrandom r;
     jrandom_init(&r, 123);
     for (int j = 0; j < n_steps; ++j) {
-        rows[j] = values[j];
+        rows[j].ids = values[j];
         ends[j] = j + 1;
         /* Singletons, ties, same-sample matches only, and mixed groups. */
         if (j % 7 == 0 || j % 7 == 2) {
             int group_size = j % 7 == 0 ? 1 : 2;
-            sizes[j] = n_haps / group_size;
-            for (int h = 0; h < n_haps; ++h) rows[j][h] = h / group_size;
+            rows[j].n_seq = n_haps / group_size;
+            for (int h = 0; h < n_haps; ++h) values[j][h] = (uint8_t)(h / group_size);
         } else {
-            sizes[j] = j % 7 == 1 ? 1 : 7;
-            for (int h = 0; h < n_haps; ++h) rows[j][h] = jrandom_next_int_bound(&r, sizes[j]);
+            rows[j].n_seq = j % 7 == 1 ? 1 : 7;
+            for (int h = 0; h < n_haps; ++h) values[j][h] = (uint8_t)jrandom_next_int_bound(&r, rows[j].n_seq);
         }
     }
     gt_rec target = {.n_haps = 2 * TARGETS};
@@ -50,7 +53,7 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
             .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs}};
     par p = {.nthreads = threads, .burnin = 3, .iterations = 12, .buffer = 0.5f};
     phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .seed = -99999, .it = bwd ? 0 : 1};
-    coded_steps cs = {.n_haps = n_haps, .n_steps = n_steps, .hap_to_seq = rows, .n_seq = sizes};
+    coded_steps cs = {.n_haps = n_haps, .n_steps = n_steps, .rows = rows};
     pbwt_phase_ibs pi;
     pbwt_phase_ibs_init(&pi, &pd, &cs, bwd);
     pbwt_ibs_data data;
@@ -77,7 +80,62 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
     pbwt_phase_ibs_free(&pi);
 }
 
+/* Compare first-seen hash IDs with the stored rows, including target and
+ * reference haplotypes. Test 256 codes on both paths, 257 on the wide path,
+ * an empty step, and steps straddling bit 32 and a word boundary. */
+static void check_codes(int threads) {
+    enum { HAPS = 258 };
+    int bits[] = {0, 0, 8, 17, 26, 29, 37, 56, 64, 97, 124, 132};
+    enum { N = sizeof bits / sizeof *bits - 1 };
+    int ends[N];
+    for (int j = 0; j < N; ++j) ends[j] = j + 1;
+    uint64_t haps[HAPS][3], *refs[HAPS - 2];
+    for (int h = 0; h < HAPS; ++h) {
+        uint64_t k = (131 * h + 17) % 256;
+        haps[h][0] = k | (k << 9) | ((uint64_t)(h % 257) << 17) | (k << 29) | (k << 56);
+        /* Bits 64 and 96 give distinct sequences with the same Java hash. */
+        haps[h][1] = (UINT64_C(1) << (h % 2 * 32)) | (k << 60);
+        haps[h][2] = k >> 4;
+        if (h >= 2) refs[h - 2] = haps[h];
+    }
+    gt_rec target = {.n_haps = 2};
+    gt_rec *records[] = {&target};
+    window w = {.targ = records};
+    fixed_phase_data fpd = {.win = &w, .n_haps = HAPS, .n_ref_haps = HAPS - 2, .stage1_ref_haps = refs,
+            .n_stage1 = N, .stage1_hap_bits = bits, .stage1_steps = {N, ends}};
+    par p = {.nthreads = threads};
+    sample_phase sample = {.hap1 = haps[0], .hap2 = haps[1]};
+    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = 1, .phase = &sample};
+    coded_steps cs;
+    coded_steps_init(&cs, &pd);
+    int scratch[HAPS];
+    for (int j = 0; j < N; ++j) {
+        const int *ids = coded_steps_ids(&cs, j, scratch);
+        int32_t seen[HAPS];
+        int count = 0;
+        for (int h = 0; h < HAPS; ++h) {
+            int32_t hash = bit_array_hash(haps[h], bits[j], bits[j + 1]);
+            int id = 0;
+            while (id < count && seen[id] != hash) ++id;
+            if (id == count) seen[count++] = hash;
+            if (ids[h] != id) {
+                fprintf(stderr, "FAIL step=%d h=%d: ID %d, want %d\n", j, h, ids[h], id);
+                exit(1);
+            }
+        }
+        if (cs.rows[j].n_seq != count || (ids == scratch) != (count <= 256)) {
+            fprintf(stderr, "FAIL step=%d: incorrect storage for %d codes\n", j, count);
+            exit(1);
+        }
+    }
+    coded_steps_free_rows(&cs);
+    if (cs.rows || cs.haps[0][0] != haps[0][0] || cs.haps[HAPS - 1] != refs[HAPS - 3]) exit(1);
+    coded_steps_free(&cs);
+}
+
 int main(void) {
+    check_codes(1);
+    check_codes(18);
     for (int bwd = 0; bwd <= 1; ++bwd) {
         for (int ref = 0; ref <= 1; ++ref) {
             int n = ref ? MAX_HAPS : 2 * TARGETS;

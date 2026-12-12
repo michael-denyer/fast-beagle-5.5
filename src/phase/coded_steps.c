@@ -25,18 +25,30 @@ typedef struct {
     coded_steps *cs;
     const fixed_phase_data *fpd;
     khash_t(seq_index) *map;
+    int *seq;
 } step_worker;
 
-/* Numbers a step's distinct haplotype sequences in order of first
- * appearance. Each step is independent, so the threads can take steps in any
- * order. */
-static void step_task(void *worker, int j) {
-    step_worker *w = worker;
-    coded_steps *cs = w->cs;
-    const steps *st = &w->fpd->stage1_steps;
-    int from = w->fpd->stage1_hap_bits[steps_start(st, j)];
-    int to = w->fpd->stage1_hap_bits[st->ends[j]];
-    int *seq = util_malloc((size_t)cs->n_haps * sizeof *seq);
+/* For up to eight consecutive bits of one word, BitArray.hash folds each
+ * bit into a distinct position. Index by the bits themselves and still
+ * assign IDs in order of first appearance. */
+static coded_step short_step(const coded_steps *cs, int from, int width) {
+    int ids[256];
+    unsigned size = 1u << width;
+    for (unsigned k = 0; k < size; ++k) ids[k] = -1;
+    int word = from >> 6, shift = from & 63;
+    uint8_t *seq = util_malloc((size_t)cs->n_haps);
+    int n_seq = 0;
+    for (int h = 0; h < cs->n_haps; ++h) {
+        unsigned key = (unsigned)(cs->haps[h][word] >> shift) & (size - 1);
+        if (ids[key] < 0) ids[key] = n_seq++;
+        seq[h] = (uint8_t)ids[key];
+    }
+    return (coded_step){n_seq, seq};
+}
+
+/* Keep Java's hash collisions for longer or multi-word sequences. */
+static coded_step hashed_step(step_worker *w, int from, int to) {
+    const coded_steps *cs = w->cs;
     int n_seq = 0;
     kh_clear(seq_index, w->map);
     for (int h = 0; h < cs->n_haps; ++h) {
@@ -44,10 +56,38 @@ static void step_task(void *worker, int j) {
         khiter_t k = kh_put(seq_index, w->map, (khint32_t)bit_array_hash(cs->haps[h], from, to), &absent);
         if (absent < 0) util_oom();
         if (absent) kh_value(w->map, k) = n_seq++;
-        seq[h] = kh_value(w->map, k);
+        w->seq[h] = kh_value(w->map, k);
     }
-    cs->hap_to_seq[j] = seq;
-    cs->n_seq[j] = n_seq;
+    if (n_seq <= UINT8_MAX + 1) {
+        uint8_t *ids = util_malloc((size_t)cs->n_haps);
+        for (int h = 0; h < cs->n_haps; ++h) ids[h] = (uint8_t)w->seq[h];
+        return (coded_step){n_seq, ids};
+    }
+    size_t bytes = (size_t)cs->n_haps * sizeof *w->seq;
+    int *ids = util_malloc(bytes);
+    memcpy(ids, w->seq, bytes);
+    return (coded_step){n_seq, ids};
+}
+
+static void step_task(void *worker, int j) {
+    step_worker *w = worker;
+    const steps *st = &w->fpd->stage1_steps;
+    int from = w->fpd->stage1_hap_bits[steps_start(st, j)];
+    int to = w->fpd->stage1_hap_bits[st->ends[j]];
+    int width = to - from;
+    if (width > 0 && width <= 8 && (from & 63) + width <= 64) {
+        w->cs->rows[j] = short_step(w->cs, from, width);
+    } else {
+        w->cs->rows[j] = hashed_step(w, from, to);
+    }
+}
+
+const int *coded_steps_ids(const coded_steps *cs, int step, int *scratch) {
+    const coded_step *row = &cs->rows[step];
+    if (row->n_seq > UINT8_MAX + 1) return row->ids;
+    const uint8_t *ids = row->ids;
+    for (int h = 0; h < cs->n_haps; ++h) scratch[h] = ids[h];
+    return scratch;
 }
 
 void coded_steps_init(coded_steps *cs, const phase_data *pd) {
@@ -72,20 +112,29 @@ void coded_steps_init(coded_steps *cs, const phase_data *pd) {
     }
     for (int h = 0; h < fpd->n_ref_haps; ++h) cs->haps[n_targ_haps + h] = fpd->stage1_ref_haps[h];
 
-    cs->hap_to_seq = util_malloc((size_t)(cs->n_steps > 0 ? cs->n_steps : 1) * sizeof *cs->hap_to_seq);
-    cs->n_seq = util_malloc((size_t)(cs->n_steps > 0 ? cs->n_steps : 1) * sizeof *cs->n_seq);
+    cs->rows = util_malloc((size_t)cs->n_steps * sizeof *cs->rows);
     int n_threads = parallel_threads(pd->par->nthreads, cs->n_steps);
     step_worker *workers = util_malloc((size_t)n_threads * sizeof *workers);
-    for (int t = 0; t < n_threads; ++t) workers[t] = (step_worker){cs, fpd, kh_init(seq_index)};
+    for (int t = 0; t < n_threads; ++t) {
+        workers[t] = (step_worker){cs, fpd, kh_init(seq_index), util_malloc((size_t)cs->n_haps * sizeof(int))};
+    }
     parallel_for(n_threads, cs->n_steps, workers, sizeof *workers, step_task);
-    for (int t = 0; t < n_threads; ++t) kh_destroy(seq_index, workers[t].map);
+    for (int t = 0; t < n_threads; ++t) {
+        free(workers[t].seq);
+        kh_destroy(seq_index, workers[t].map);
+    }
     free(workers);
 }
 
+void coded_steps_free_rows(coded_steps *cs) {
+    if (!cs->rows) return;
+    for (int j = 0; j < cs->n_steps; ++j) free(cs->rows[j].ids);
+    free(cs->rows);
+    cs->rows = NULL;
+}
+
 void coded_steps_free(coded_steps *cs) {
-    for (int j = 0; j < cs->n_steps; ++j) free(cs->hap_to_seq[j]);
-    free(cs->hap_to_seq);
-    free(cs->n_seq);
+    coded_steps_free_rows(cs);
     free(cs->haps);
     free(cs->targ_bits);
 }
