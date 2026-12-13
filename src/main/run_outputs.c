@@ -142,7 +142,7 @@ const char *run_outputs_work_path(const run_outputs *out, run_output_file file) 
  * may be removed on exit. Backups survive a failed rollback. The copies are
  * never freed, so a signal handler on any thread can read them once armed. */
 static struct {
-    atomic_bool armed;
+    atomic_bool armed, publishing;
     char *dir, *work[RUN_OUTPUT_COUNT];
 } cleanup;
 
@@ -156,7 +156,8 @@ static void discard_work(void) {
 }
 
 static void discard_on_signal(int sig) {
-    discard_work();
+    /* Once publication starts, a work file can hold the only copy of a new output. */
+    if (!atomic_load(&cleanup.publishing)) discard_work();
     signal(sig, SIG_DFL);
     raise(sig);  /* delivered with the default action once the handler returns */
 }
@@ -180,7 +181,7 @@ static void discard_on_interrupt(void) {
 }
 
 static bool may_assign_group(gid_t gid) {
-    if (geteuid() == 0 || gid == getegid()) return true;
+    if (gid == getegid()) return true;
     int n = getgroups(0, NULL);
     if (n <= 0) return false;
     gid_t *groups = util_malloc((size_t)n * sizeof *groups);
@@ -226,7 +227,13 @@ void run_outputs_stage(run_outputs *out, const par *p) {
     out->staging_dir = util_malloc(len);
     snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
     if (!mkdtemp(out->staging_dir)) {
-        if (errno != EACCES && errno != EPERM) util_exit("Error staging %s: %s", p->out, strerror(errno));
+        int err = errno;
+        /* Direct writes recreate the index and create any missing output after
+         * rewriting the others. Refuse those now, before the old files change. */
+        bool creates = p->tbi;
+        for (int f = 0; f < RUN_OUTPUT_COUNT; ++f)
+            creates |= out->paths[f] && f != RUN_OUTPUT_LOG && !out->files[f].existed;
+        if ((err != EACCES && err != EPERM) || creates) util_exit("Error staging %s: %s", p->out, strerror(err));
         free(out->staging_dir);
         out->staging_dir = NULL;
         return;
@@ -278,6 +285,7 @@ void run_outputs_publish(run_outputs *out) {
     }
     static const run_output_file order[] = {RUN_OUTPUT_TBI, RUN_OUTPUT_VCF, RUN_OUTPUT_BGEN,
             RUN_OUTPUT_INFO, RUN_OUTPUT_SAMPLE};
+    atomic_store(&cleanup.publishing, true);
     bool saved[RUN_OUTPUT_COUNT] = {false}, installed[RUN_OUTPUT_COUNT] = {false};
     int n = (int)(sizeof order / sizeof *order);
     int f = RUN_OUTPUT_TBI;

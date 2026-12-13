@@ -265,6 +265,17 @@ class OutputFailures(unittest.TestCase):
             self.assertNotEqual(vcf.read_bytes(), old)
             self.assertEqual(vcf.stat().st_ino, inode)
 
+            # A new index needs a directory entry, so refuse before rewriting the VCF.
+            rewritten = vcf.read_bytes()
+            out_dir.chmod(0o555)
+            try:
+                indexed = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "tbi": "true"})
+            finally:
+                out_dir.chmod(0o755)
+            self.assertEqual(indexed.returncode, 1, indexed.stderr)
+            self.assertIn(f"Error staging {prefix}: ", indexed.stderr)
+            self.assertEqual(vcf.read_bytes(), rewritten)
+
     def test_interrupted_rerun_removes_staged_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
