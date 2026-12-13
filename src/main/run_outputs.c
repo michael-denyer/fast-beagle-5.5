@@ -7,7 +7,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
-
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,17 +138,67 @@ const char *run_outputs_work_path(const run_outputs *out, run_output_file file) 
     return out->files[file].work ? out->files[file].work : out->paths[file];
 }
 
-/* Like the BGEN cleanup, registered before starting workers. Only private
- * files may be removed on exit. Backups survive a failed rollback. */
-static run_outputs *active;
+/* Like the BGEN cleanup, armed before starting workers. Only private files
+ * may be removed on exit. Backups survive a failed rollback. The copies are
+ * never freed, so a signal handler on any thread can read them once armed. */
+static struct {
+    atomic_bool armed;
+    char *dir, *work[RUN_OUTPUT_COUNT];
+} cleanup;
 
+/* Async-signal-safe. */
 static void discard_work(void) {
-    if (!active) return;
+    if (!atomic_exchange(&cleanup.armed, false)) return;
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
-        if (active->files[f].work) unlink(active->files[f].work);
+        if (cleanup.work[f]) unlink(cleanup.work[f]);
     }
-    rmdir(active->staging_dir);
-    active = NULL;
+    rmdir(cleanup.dir);
+}
+
+static void discard_on_signal(int sig) {
+    discard_work();
+    signal(sig, SIG_DFL);
+    raise(sig);  /* delivered with the default action once the handler returns */
+}
+
+/* Interrupts that end a batch job. Keep an inherited SIG_IGN, as from nohup. */
+static void discard_on_interrupt(void) {
+    static const int signals[] = {SIGHUP, SIGINT, SIGTERM};
+    size_t n = sizeof signals / sizeof *signals;
+    struct sigaction act;
+    memset(&act, 0, sizeof act);
+    act.sa_handler = discard_on_signal;
+    sigemptyset(&act.sa_mask);
+    /* Not interrupted by another of these on its own thread. A signal on another
+     * thread can still end the process mid-cleanup, as SIGKILL would. */
+    for (size_t j = 0; j < n; ++j) sigaddset(&act.sa_mask, signals[j]);
+    for (size_t j = 0; j < n; ++j) {
+        struct sigaction old;
+        if (sigaction(signals[j], NULL, &old) == 0 && old.sa_handler != SIG_IGN)
+            sigaction(signals[j], &act, NULL);
+    }
+}
+
+static bool may_assign_group(gid_t gid) {
+    if (geteuid() == 0 || gid == getegid()) return true;
+    int n = getgroups(0, NULL);
+    if (n <= 0) return false;
+    gid_t *groups = util_malloc((size_t)n * sizeof *groups);
+    n = getgroups(n, groups);
+    bool found = false;
+    for (int j = 0; j < n && !found; ++j) found = groups[j] == gid;
+    free(groups);
+    return found;
+}
+
+/* Renaming a new file over this one keeps its owner only when this process owns it. */
+static bool own_file(const struct stat *st) {
+    return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_uid == geteuid();
+}
+
+/* The group too, when files in the staging directory already get it. */
+static bool replaceable(const struct stat *st, gid_t staged_gid) {
+    return own_file(st) && (st->st_gid == staged_gid || may_assign_group(st->st_gid));
 }
 
 static char *staged_path(const char *dir, const char *stem, int file) {
@@ -158,7 +209,8 @@ static char *staged_path(const char *dir, const char *stem, int file) {
 }
 
 /* Only reruns need a second generation. Keep logs live and the existing
- * direct-write semantics for devices and links. The index follows its VCF. */
+ * direct-write semantics for devices, links, files a rename could not
+ * recreate and directories that refuse new entries. The index follows its VCF. */
 void run_outputs_stage(run_outputs *out, const par *p) {
     bool replacing = false;
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
@@ -166,17 +218,23 @@ void run_outputs_stage(run_outputs *out, const par *p) {
         replacement *r = &out->files[f];
         r->existed = lstat(out->paths[f], &r->prior) == 0;
         if (!r->existed && errno != ENOENT) util_exit("Error opening %s", out->paths[f]);
-        if (f != RUN_OUTPUT_TBI && r->existed && S_ISREG(r->prior.st_mode) && r->prior.st_nlink == 1)
-            replacing = true;
+        if (f != RUN_OUTPUT_TBI && r->existed && own_file(&r->prior)) replacing = true;
     }
     if (!replacing) return;
 
     size_t len = strlen(p->out) + sizeof ".tmp.XXXXXX";
     out->staging_dir = util_malloc(len);
     snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
-    if (!mkdtemp(out->staging_dir)) util_exit("Error staging %s", p->out);
-    active = out;
-    if (atexit(discard_work) != 0) {
+    if (!mkdtemp(out->staging_dir)) {
+        if (errno != EACCES && errno != EPERM) util_exit("Error staging %s: %s", p->out, strerror(errno));
+        free(out->staging_dir);
+        out->staging_dir = NULL;
+        return;
+    }
+    cleanup.dir = util_strndup(out->staging_dir, len);
+    atomic_store(&cleanup.armed, true);
+    struct stat dir;
+    if (atexit(discard_work) != 0 || stat(out->staging_dir, &dir) != 0) {
         discard_work();
         util_exit("Error staging %s", p->out);
     }
@@ -188,12 +246,14 @@ void run_outputs_stage(run_outputs *out, const par *p) {
             if (!out->files[RUN_OUTPUT_VCF].work) continue;
             if (r->existed && S_ISDIR(r->prior.st_mode)) util_exit("Error removing %s", out->paths[f]);
         } else if (r->existed) {
-            if (!S_ISREG(r->prior.st_mode) || r->prior.st_nlink != 1) continue;
+            if (!replaceable(&r->prior, dir.st_gid)) continue;
             if (access(out->paths[f], W_OK) != 0) util_exit("Error opening %s", out->paths[f]);
         }
         r->work = staged_path(out->staging_dir, "new", f);
+        cleanup.work[f] = util_strndup(r->work, strlen(r->work));
         if (r->existed) r->backup = staged_path(out->staging_dir, "old", f);
     }
+    discard_on_interrupt();
 }
 
 /* Verify all destinations before moving any of them. Move the old index
@@ -208,8 +268,13 @@ void run_outputs_publish(run_outputs *out) {
         if ((!exists && errno != ENOENT) || exists != r->existed ||
                 (exists && (st.st_dev != r->prior.st_dev || st.st_ino != r->prior.st_ino)))
             util_exit("Output changed during run: %s", out->paths[f]);
-        if (exists && S_ISREG(st.st_mode) && (f != RUN_OUTPUT_TBI || out->write_index) &&
-                chmod(r->work, st.st_mode & 0777) != 0) util_exit("Error writing %s", out->paths[f]);
+        if (!exists || !S_ISREG(st.st_mode) || (f == RUN_OUTPUT_TBI && !out->write_index)) continue;
+        /* Staging kept only data files whose group a staged file can take. */
+        struct stat staged;
+        if (stat(r->work, &staged) != 0) util_exit("Error writing %s", out->paths[f]);
+        bool regroup = staged.st_gid != st.st_gid && (f != RUN_OUTPUT_TBI || may_assign_group(st.st_gid));
+        if ((regroup && chown(r->work, (uid_t)-1, st.st_gid) != 0) || chmod(r->work, st.st_mode & 0777) != 0)
+            util_exit("Error writing %s", out->paths[f]);
     }
     static const run_output_file order[] = {RUN_OUTPUT_TBI, RUN_OUTPUT_VCF, RUN_OUTPUT_BGEN,
             RUN_OUTPUT_INFO, RUN_OUTPUT_SAMPLE};
@@ -324,7 +389,7 @@ FILE *run_outputs_open_trace(const run_outputs *out, const char *path, const cha
 }
 
 void run_outputs_free(run_outputs *out) {
-    if (active == out) discard_work();
+    if (out->staging_dir) discard_work();
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
         free(out->files[f].work);
         free(out->files[f].backup);

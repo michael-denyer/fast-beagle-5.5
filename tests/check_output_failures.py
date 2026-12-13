@@ -3,9 +3,11 @@
 
 import gzip
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -220,6 +222,88 @@ class OutputFailures(unittest.TestCase):
                 self.assertNotEqual(path.read_bytes(), old, path)
             self.assertEqual(vcf.stat().st_mode & 0o777, 0o600)
             self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
+
+    def test_rerun_keeps_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "result"
+            target = Path(tmp) / "target.vcf"
+            target.write_text(VCF)
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "bgen": "phased"})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            vcf = prefix.with_suffix(".vcf.gz")
+            others = [g for g in os.getgroups() if g != vcf.stat().st_gid]
+            if not others:
+                self.skipTest("needs membership of a second group")
+            data = [prefix.with_suffix(s) for s in (".vcf.gz", ".bgen", ".info", ".sample")]
+            for path in data:
+                os.chown(path, -1, others[0])
+            old = vcf.read_bytes()
+            rerun = run({"gt": target, "out": prefix, "bgen": "phased"})
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertNotEqual(vcf.read_bytes(), old)
+            self.assertEqual({p: p.stat().st_gid for p in data}, {p: others[0] for p in data})
+
+    def test_rerun_without_directory_write_access(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            prefix = out_dir / "result"
+            target = Path(tmp) / "target.vcf"
+            target.write_text(VCF)
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            vcf = prefix.with_suffix(".vcf.gz")
+            old, inode = vcf.read_bytes(), vcf.stat().st_ino
+            out_dir.chmod(0o555)
+            try:
+                rerun = run({"gt": target, "out": prefix})
+            finally:
+                out_dir.chmod(0o755)
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertNotEqual(vcf.read_bytes(), old)
+            self.assertEqual(vcf.stat().st_ino, inode)
+
+    def test_interrupted_rerun_removes_staged_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "result"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "bgen": "phased"})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            previous = {prefix.with_suffix(s): prefix.with_suffix(s).read_bytes() for s in (".vcf.gz", ".bgen")}
+            fifo = root / "target.vcf"
+            os.mkfifo(fifo)
+            # An inherited SIG_IGN, as nohup leaves for SIGHUP, must survive staging.
+            ignore_hup = ("bash", "-c", 'trap "" HUP; exec "$@"', "ignore-hup")
+            proc = subprocess.Popen(
+                [*ignore_hup, str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}", "bgen=phased"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                with open(fifo, "w") as feed:
+                    # Several 64 KiB reads of whole 40 cM windows reach the
+                    # staged VCF. The last partial read then stalls.
+                    header = "".join(VCF.splitlines(keepends=True)[:2])
+                    record = "1\t{}\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|0\t0|0\n"
+                    feed.write(header + "".join(record.format(100 + 100000 * j) for j in range(5000)))
+                    feed.flush()
+                    deadline = time.monotonic() + 20
+                    while not list(root.glob("result.tmp.*/new.vcf.gz")):
+                        self.assertIsNone(proc.poll(), "exited before writing the staged VCF")
+                        self.assertLess(time.monotonic(), deadline, "staged VCF never appeared")
+                        time.sleep(0.05)
+                    proc.send_signal(signal.SIGHUP)
+                    time.sleep(0.3)
+                    self.assertIsNone(proc.poll(), "an ignored SIGHUP ended the run")
+                    proc.send_signal(signal.SIGTERM)
+                    self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+            finally:
+                proc.kill()
+                proc.wait()
+            self.assertFalse(list(root.glob("result.tmp.*")))
+            self.assertEqual({p: p.read_bytes() for p in previous}, previous)
 
     def test_late_sample_open_failure_preserves_previous_data(self):
         with tempfile.TemporaryDirectory() as tmp:
