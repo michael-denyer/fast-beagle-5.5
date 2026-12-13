@@ -15,30 +15,33 @@
 
 #include "phase/phase_data.h"
 
+/* An iteration owns its copies of target haplotypes and borrows the
+ * reference rows from fixed_phase_data. These outlive the PBWT search. */
 typedef struct {
-    int n_seq;
-    void *ids;               /* n_haps zero-based IDs, uint8_t if n_seq <= 256, int otherwise */
-} coded_step;
-
-/* Each haplotype's sequence index within each stage-1 step, for the current
- * target haplotypes followed by the reference haplotypes. Sequences are
- * numbered in order of first appearance and told apart by BitArray.hash of
- * the step's bits, so haplotypes whose bits collide share an index. */
-typedef struct {
-    int n_steps;
     int n_haps;
-    const uint64_t **haps;   /* per haplotype: rows of targ_bits, then the reference haplotypes of FixedPhaseData */
-    uint64_t *targ_bits;     /* owned copies of the target haplotypes, one row each */
-    coded_step *rows;        /* per step, only needed during PBWT searches */
+    const uint64_t **haps;
+    uint64_t *targ_bits;
+} phase_snapshot;
+
+void phase_snapshot_init(phase_snapshot *snapshot, const phase_data *pd);
+void phase_snapshot_free(phase_snapshot *snapshot);
+
+/* Search-only codes. Sequences are numbered in order of first appearance
+ * by BitArray.hash, including Java's treatment of hash collisions. */
+typedef struct {
+    const phase_snapshot *snapshot;
+    int n_steps;
+    struct coded_step *rows;
 } coded_steps;
 
-/* new CodedSteps(estPhase) */
-void coded_steps_init(coded_steps *cs, const phase_data *pd);
-/* Returns the step's IDs in haplotype order, expanding byte IDs into the
- * caller's n_haps scratch entries. */
-const int *coded_steps_ids(const coded_steps *cs, int step, int *scratch);
-/* After the last search, state construction still needs the haplotypes. */
-void coded_steps_free_rows(coded_steps *cs);
+typedef struct {
+    int n_seq;
+    const int *ids;
+} step_view;
+
+void coded_steps_init(coded_steps *cs, const phase_snapshot *snapshot, const phase_data *pd);
 void coded_steps_free(coded_steps *cs);
+/* Valid until the caller reuses its n_haps scratch entries or frees cs. */
+step_view coded_steps_at(const coded_steps *cs, int step, int *scratch);
 
 #endif

@@ -150,11 +150,13 @@ static void baum_task(void *worker, int pair) {
 }
 
 void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
+    phase_snapshot snapshot;
+    phase_snapshot_init(&snapshot, pd);
     coded_steps cs;
-    coded_steps_init(&cs, pd);
+    coded_steps_init(&cs, &snapshot, pd);
     pbwt_phase_ibs ibs;
     pbwt_phase_ibs_init(&ibs, pd, &cs, (pd->it & 1) == 0);
-    coded_steps_free_rows(&cs);
+    coded_steps_free(&cs);
     if (pd->par->em) {
         jrandom r;
         jrandom_init(&r, phase_data_seed(pd));
@@ -181,5 +183,5 @@ void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
     }
     free(workers);
     pbwt_phase_ibs_free(&ibs);
-    coded_steps_free(&cs);
+    phase_snapshot_free(&snapshot);
 }

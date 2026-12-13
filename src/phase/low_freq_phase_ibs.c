@@ -272,12 +272,14 @@ static void trace_haps(const char *label, int **haps, int n_steps, int n_targ_ha
 
 void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd) {
     lf->pd = pd;
-    coded_steps_init(&lf->cs, pd);
-    lf->n_steps = lf->cs.n_steps;
+    phase_snapshot_init(&lf->snapshot, pd);
+    coded_steps cs;
+    coded_steps_init(&cs, &lf->snapshot, pd);
+    lf->n_steps = cs.n_steps;
     lf->n_targ_haps = fpd_n_targ_haps(pd->fpd);
-    lf->fwd = ibs_haps(pd, &lf->cs, false);
-    lf->bwd = ibs_haps(pd, &lf->cs, true);
-    coded_steps_free_rows(&lf->cs);
+    lf->fwd = ibs_haps(pd, &cs, false);
+    lf->bwd = ibs_haps(pd, &cs, true);
+    coded_steps_free(&cs);
     if (trace_on()) {
         trace_line("T4a", "stage2\t%d", pd->it);
         trace_haps("fwd", lf->fwd, lf->n_steps, lf->n_targ_haps);
@@ -292,5 +294,5 @@ void low_freq_phase_ibs_free(low_freq_phase_ibs *lf) {
     }
     free(lf->fwd);
     free(lf->bwd);
-    coded_steps_free(&lf->cs);
+    phase_snapshot_free(&lf->snapshot);
 }

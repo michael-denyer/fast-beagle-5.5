@@ -27,7 +27,7 @@ void low_freq_phase_states_init(low_freq_phase_states *st, const low_freq_phase_
     st->max_states = max_states;
     int ceil_steps = jnum_d2i(ceil((double)(1.0f / pd->fpd->ibs_step)));
     st->min_steps = ceil_steps > 200 ? ceil_steps : 200;
-    comp_hap_tracker_init(&st->t, max_states, ibs->cs.n_haps);
+    comp_hap_tracker_init(&st->t, max_states, ibs->snapshot.n_haps);
     size_t n = (size_t)max_states;
     st->comp_hap_hap = util_malloc(n * sizeof *st->comp_hap_hap);
     st->comp_hap_end = util_malloc(n * sizeof *st->comp_hap_end);
@@ -64,7 +64,7 @@ static void add_ibs_hap(low_freq_phase_states *st, int ibs_hap, int step) {
 
 /* Unlike BasicPhaseStates, a haplotype drawn twice is used twice. */
 static void fill_q_with_random_haps(low_freq_phase_states *st, int hap) {
-    int n_haps = st->ibs->cs.n_haps;
+    int n_haps = st->ibs->snapshot.n_haps;
     int n_states = n_haps - 2 < st->max_states ? n_haps - 2 : st->max_states;
     if (n_states <= 0) util_exit("ERROR: there is only one sample");
     const phase_data *pd = st->ibs->pd;
@@ -100,7 +100,7 @@ int low_freq_phase_states_ibs_states(low_freq_phase_states *st, int targ_hap, co
     int n_comp_haps = set_final_ref_segs(st);
 
     const int *hap_bits = st->ibs->pd->fpd->stage1_hap_bits;
-    const uint64_t *const *all_haps = st->ibs->cs.haps;
+    const uint64_t *const *all_haps = st->ibs->snapshot.haps;
     size_t row = (size_t)st->max_states;
     for (int m = 0; m < st->n_markers; ++m) {
         int obs_allele = bit_array_allele(all_haps[targ_hap], hap_bits, m);

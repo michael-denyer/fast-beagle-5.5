@@ -24,7 +24,7 @@
  * haplotype has not been an IBS neighbour for min_steps steps, starting half
  * way between the two. One instance per thread; each call rewrites it. */
 typedef struct {
-    const pbwt_phase_ibs *ibs;   /* ibs->cs holds the current and reference haplotypes */
+    const pbwt_phase_ibs *ibs;   /* ibs->snapshot holds the current and reference haplotypes */
     int n_markers;
     int max_states;
     int min_steps;

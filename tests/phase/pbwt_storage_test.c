@@ -10,12 +10,11 @@
 
 enum { TARGETS = 25, MAX_HAPS = 64, MAX_STEPS = 1541 };
 
-static int expected(const pbwt_batch *pb, int i, jrandom *r) {
-    const uint8_t *seq = pb->cs->rows[pb->step].ids;
+static int expected(const pbwt_batch *pb, const uint8_t *seq, int i, jrandom *r) {
     int hap = pb->a[i];
     int first = i, end = i + 1;
     while (first > 0 && seq[pb->a[first - 1]] == seq[hap]) --first;
-    while (end < pb->cs->n_haps && seq[pb->a[end]] == seq[hap]) ++end;
+    while (end < pb->cs->snapshot->n_haps && seq[pb->a[end]] == seq[hap]) ++end;
     int n = end - first;
     if (n == 1) return -1;
     int start = jrandom_next_int_bound(r, n);
@@ -28,32 +27,41 @@ static int expected(const pbwt_batch *pb, int i, jrandom *r) {
 
 static void check(int n_steps, int threads, int n_haps, bool bwd) {
     static uint8_t values[MAX_STEPS][MAX_HAPS];
-    static coded_step rows[MAX_STEPS];
+    static uint64_t words[MAX_HAPS][(MAX_STEPS + 7) / 8];
+    const uint64_t *haps[MAX_HAPS];
+    int bits[MAX_STEPS + 1];
+    for (int h = 0; h < n_haps; ++h) haps[h] = words[h];
     static int ends[MAX_STEPS];
     jrandom r;
     jrandom_init(&r, 123);
     for (int j = 0; j < n_steps; ++j) {
-        rows[j].ids = values[j];
+        bits[j] = 8 * j;
         ends[j] = j + 1;
         /* Singletons, ties, same-sample matches only, and mixed groups. */
         if (j % 7 == 0 || j % 7 == 2) {
             int group_size = j % 7 == 0 ? 1 : 2;
-            rows[j].n_seq = n_haps / group_size;
             for (int h = 0; h < n_haps; ++h) values[j][h] = (uint8_t)(h / group_size);
         } else {
-            rows[j].n_seq = j % 7 == 1 ? 1 : 7;
-            for (int h = 0; h < n_haps; ++h) values[j][h] = (uint8_t)jrandom_next_int_bound(&r, rows[j].n_seq);
+            int n_seq = j % 7 == 1 ? 1 : 7;
+            for (int h = 0; h < n_haps; ++h) values[j][h] = (uint8_t)jrandom_next_int_bound(&r, n_seq);
+        }
+        for (int h = 0; h < n_haps; ++h) {
+            if (j % 8 == 0) words[h][j / 8] = 0;
+            words[h][j / 8] |= (uint64_t)values[j][h] << (8 * (j % 8));
         }
     }
+    bits[n_steps] = 8 * n_steps;
     gt_rec target = {.n_haps = 2 * TARGETS};
     gt_rec *records[] = {&target};
     window w = {.targ = records};
     int n_segs[TARGETS] = {0};
     fixed_phase_data fpd = {.win = &w, .n_haps = n_haps, .ibs_step = 0.125f,
-            .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs}};
+            .stage1_hap_bits = bits, .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs}};
     par p = {.nthreads = threads, .burnin = 3, .iterations = 12, .buffer = 0.5f};
     phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .seed = -99999, .it = bwd ? 0 : 1};
-    coded_steps cs = {.n_haps = n_haps, .n_steps = n_steps, .rows = rows};
+    phase_snapshot snapshot = {.n_haps = n_haps, .haps = haps};
+    coded_steps cs;
+    coded_steps_init(&cs, &snapshot, &pd);
     pbwt_phase_ibs pi;
     pbwt_phase_ibs_init(&pi, &pd, &cs, bwd);
     pbwt_ibs_data data;
@@ -66,7 +74,7 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
             for (int i = 0; i < n_haps; ++i) {
                 int h = pb.a[i];
                 if (h >= 2 * TARGETS) continue;
-                int want = expected(&pb, i, &r);
+                int want = expected(&pb, values[pb.step], i, &r);
                 int got = pbwt_sample_pairs(&pi, h / 2)[pb.step].hap[h % 2];
                 if (got != want) {
                     fprintf(stderr, "FAIL steps=%d threads=%d bwd=%d step=%d h=%d: got %d, want %d\n",
@@ -77,6 +85,7 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
         }
         pbwt_batch_free(&pb);
     }
+    coded_steps_free(&cs);
     pbwt_phase_ibs_free(&pi);
 }
 
@@ -107,10 +116,13 @@ static void check_codes(int threads) {
     sample_phase sample = {.hap1 = haps[0], .hap2 = haps[1]};
     phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = 1, .phase = &sample};
     coded_steps cs;
-    coded_steps_init(&cs, &pd);
+    phase_snapshot snapshot;
+    phase_snapshot_init(&snapshot, &pd);
+    coded_steps_init(&cs, &snapshot, &pd);
     int scratch[HAPS];
     for (int j = 0; j < N; ++j) {
-        const int *ids = coded_steps_ids(&cs, j, scratch);
+        step_view row = coded_steps_at(&cs, j, scratch);
+        const int *ids = row.ids;
         int32_t seen[HAPS];
         int count = 0;
         for (int h = 0; h < HAPS; ++h) {
@@ -123,14 +135,15 @@ static void check_codes(int threads) {
                 exit(1);
             }
         }
-        if (cs.rows[j].n_seq != count || (ids == scratch) != (count <= 256)) {
+        if (row.n_seq != count || (ids == scratch) != (count <= 256)) {
             fprintf(stderr, "FAIL step=%d: incorrect storage for %d codes\n", j, count);
             exit(1);
         }
     }
-    coded_steps_free_rows(&cs);
-    if (cs.rows || cs.haps[0][0] != haps[0][0] || cs.haps[HAPS - 1] != refs[HAPS - 3]) exit(1);
     coded_steps_free(&cs);
+    if (snapshot.haps[0] == haps[0] || snapshot.haps[0][0] != haps[0][0] ||
+            snapshot.haps[HAPS - 1] != refs[HAPS - 3]) exit(1);
+    phase_snapshot_free(&snapshot);
 }
 
 int main(void) {

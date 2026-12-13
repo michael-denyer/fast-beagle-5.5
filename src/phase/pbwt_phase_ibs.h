@@ -28,7 +28,7 @@ typedef struct {
  * buffer of buffer= cM. Beagle's output depends on nthreads through the batches. */
 typedef struct {
     phase_data *pd;            /* borrowed */
-    const coded_steps *cs;     /* borrowed */
+    const phase_snapshot *snapshot;     /* borrowed */
     int n_steps;
     int n_targ_haps;
     int n_candidates;

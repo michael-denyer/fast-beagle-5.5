@@ -21,7 +21,7 @@
  * enough; otherwise one of the 10 nearest is chosen at random. -1 if none. */
 typedef struct {
     const phase_data *pd;   /* borrowed */
-    coded_steps cs;   /* the final stage-1 haplotypes (LowFreqPhaseIbs.allHaps) */
+    phase_snapshot snapshot;   /* the final stage-1 haplotypes (LowFreqPhaseIbs.allHaps) */
     int n_steps;
     int n_targ_haps;
     int **fwd;   /* [step][target hap] */

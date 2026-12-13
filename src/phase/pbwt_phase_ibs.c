@@ -113,7 +113,7 @@ static hap_interval jump_interval(const int *d, int i, int step, int limit, bool
 }
 
 static void ibs_haps(const pbwt_phase_ibs *pi, const pbwt_batch *pb, edge_jumps *jumps, pbwt_ibs_pair *row, size_t stride) {
-    int n = pb->cs->n_haps;
+    int n = pi->snapshot->n_haps;
     int step = pb->step;
     int *d = pb->d;
     const int *a = pb->a;
@@ -132,7 +132,7 @@ static void ibs_haps(const pbwt_phase_ibs *pi, const pbwt_batch *pb, edge_jumps 
 static edge_jumps *batch_jumps(const pbwt_phase_ibs *pi) {
     /* Building both tables pays off only when many long scans share them. */
     const int min_jump_candidates = 45;
-    int n = pi->cs->n_haps;
+    int n = pi->snapshot->n_haps;
     bool use_jumps = n == pi->n_targ_haps && pi->n_candidates >= min_jump_candidates;
     return use_jumps ? util_malloc((size_t)n * sizeof(edge_jumps)) : NULL;
 }
@@ -149,22 +149,21 @@ static void trace_row(const char *seam, kstring_t *s, int step, const pbwt_ibs_p
     trace_line(seam, "%s", s->s);
 }
 
-static void trace(const pbwt_phase_ibs *pi, bool use_bwd, const pbwt_ibs_data *extra_fwd) {
+static void trace(const pbwt_phase_ibs *pi, const coded_steps *cs, bool use_bwd, const pbwt_ibs_data *extra_fwd) {
     const phase_data *pd = pi->pd;
-    const coded_steps *cs = pi->cs;
     char seam[32];
     snprintf(seam, sizeof seam, "T3d-%d-%s", pd->it, use_bwd ? "bwd" : "fwd");
     trace_line(seam, "ibs\t%d\t%s\t%d\t%d\t%d", pd->it, use_bwd ? "true" : "false", pi->n_candidates,
             pi->steps_per_batch, pi->n_overlap_steps);
     kstring_t s = {0, 0, NULL};
-    int *scratch = util_malloc((size_t)cs->n_haps * sizeof *scratch);
+    int *scratch = util_malloc((size_t)cs->snapshot->n_haps * sizeof *scratch);
     for (int j = 0; j < cs->n_steps; ++j) {
-        const int *seq = coded_steps_ids(cs, j, scratch);
+        step_view row = coded_steps_at(cs, j, scratch);
         s.l = 0;
-        ksprintf(&s, "code\t%d\t%d\t", j, cs->rows[j].n_seq);
-        for (int h = 0; h < cs->n_haps; ++h) {
+        ksprintf(&s, "code\t%d\t%d\t", j, row.n_seq);
+        for (int h = 0; h < cs->snapshot->n_haps; ++h) {
             if (h > 0) kputc(',', &s);
-            kputw(seq[h], &s);
+            kputw(row.ids[h], &s);
         }
         trace_line(seam, "%s", s.s);
     }
@@ -195,6 +194,7 @@ static void trace(const pbwt_phase_ibs *pi, bool use_bwd, const pbwt_ibs_data *e
 typedef struct {
     const pbwt_ibs_data *data;
     const pbwt_phase_ibs *pi;
+    const coded_steps *cs;
     bool use_bwd;
 } batch_job;
 
@@ -216,7 +216,7 @@ static void batch_task(void *worker, int b) {
     const batch_job *job = worker;
     pbwt_batch pb;
     const pbwt_phase_ibs *pi = job->pi;
-    pbwt_batch_init(&pb, job->data, pi->cs, b, job->use_bwd);
+    pbwt_batch_init(&pb, job->data, job->cs, b, job->use_bwd);
     /* A tile holds at most 16 steps. Together the batches use at most
      * 1/32 of the table as scratch. Short batches write directly. */
     int height = min_int(16, pi->n_steps / job->data->n_batches / 32);
@@ -244,7 +244,7 @@ void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, phase_data *pd, const coded_steps *
     pbwt_ibs_data data;
     pbwt_ibs_data_init(&data, pd, cs->n_steps);
     pi->pd = pd;
-    pi->cs = cs;
+    pi->snapshot = cs->snapshot;
     pi->n_steps = cs->n_steps;
     pi->n_targ_haps = fpd_n_targ_haps(fpd);
     pi->n_candidates = data.n_candidates;
@@ -255,11 +255,11 @@ void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, phase_data *pd, const coded_steps *
     if (n_samples > SIZE_MAX / sizeof *pi->pairs / pi->n_steps) util_oom();
     pi->pairs = util_malloc(n_samples * pi->n_steps * sizeof *pi->pairs);
     /* Each batch restarts the PBWT and writes only its own steps. */
-    batch_job job = {&data, pi, use_bwd};
+    batch_job job = {&data, pi, cs, use_bwd};
     parallel_for(parallel_threads(pd->par->nthreads, n_batches), n_batches, &job, 0, batch_task);
     if (trace_on()) {
-        trace(pi, use_bwd, NULL);
-        if (use_bwd && pd->it == 0) trace(pi, false, &data);
+        trace(pi, cs, use_bwd, NULL);
+        if (use_bwd && pd->it == 0) trace(pi, cs, false, &data);
     }
 }
 

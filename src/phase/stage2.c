@@ -137,6 +137,12 @@ static void hmm_state_probs_run(hmm_state_probs *hp, int sample, const int *slot
     run_bwd(hp, slot, probs, n_states);
 }
 
+/* One sample's T4b and T4d data, collected only during tracing. */
+typedef struct {
+    int n_states[2];
+    uint64_t digest[2], decisions;
+} stage2_trace;
+
 /* Stage2Baum */
 typedef struct {
     const phase_data *pd;
@@ -151,8 +157,7 @@ typedef struct {
     int *states[2];     /* [row][state] */
     float *probs[2];
     int n_targ_haps;
-    uint64_t digest[2]; /* trace seam T4b */
-    uint64_t decisions; /* trace seam T4d: the sample's allele probabilities at stage-2 markers */
+    stage2_trace *traces;
 } stage2_baum;
 
 static void stage2_baum_init(stage2_baum *b, const low_freq_phase_ibs *ibs, stage2_haps *s2) {
@@ -309,8 +314,12 @@ static void set_phased_gt(stage2_haps *s2, int m, int sample, int a1, int a2) {
     pthread_mutex_unlock(&s2->locks[m]);
 }
 
-static void fold_probs(stage2_baum *b, const float *al_probs, int n_alleles) {
-    for (int a = 0; a < n_alleles; ++a) b->decisions = trace_fold(b->decisions, jnum_float_bits(al_probs[a]));
+static void trace_decision(stage2_baum *b, int sample, int m, const float *p1, const float *p2, int n) {
+    if (!b->traces) return;
+    uint64_t hash = trace_fold(b->traces[sample].decisions, (uint32_t)m);
+    for (int a = 0; a < n; ++a) hash = trace_fold(hash, jnum_float_bits(p1[a]));
+    for (int a = 0; a < n; ++a) hash = trace_fold(hash, jnum_float_bits(p2[a]));
+    b->traces[sample].decisions = hash;
 }
 
 /* Stage-2 markers [start, end): a homozygous genotype needs no state
@@ -344,9 +353,7 @@ static void impute_marker(stage2_baum *b, jrandom *r, int sample, int m) {
         unscaled_al_probs(b, m, 1, a1, a2, al2, n_alleles);
         float p1 = al1[a1] * al2[a2];
         float p2 = al1[a2] * al2[a1];
-        b->decisions = trace_fold(b->decisions, (uint32_t)m);
-        b->decisions = trace_fold(b->decisions, jnum_float_bits(p1));
-        b->decisions = trace_fold(b->decisions, jnum_float_bits(p2));
+        trace_decision(b, sample, m, &p1, &p2, 1);
         if (p1 < p2 || (p1 == p2 && jrandom_next_boolean(r))) {
             int tmp = a1;
             a1 = a2;
@@ -355,9 +362,7 @@ static void impute_marker(stage2_baum *b, jrandom *r, int sample, int m) {
     } else {
         a1 = impute_allele(b, m, 0, al1, n_alleles);
         a2 = impute_allele(b, m, 1, al2, n_alleles);
-        b->decisions = trace_fold(b->decisions, (uint32_t)m);
-        fold_probs(b, al1, n_alleles);
-        fold_probs(b, al2, n_alleles);
+        trace_decision(b, sample, m, al1, al2, n_alleles);
     }
     set_phased_gt(b->s2, m, sample, a1, a2);
     free(al1);
@@ -377,12 +382,14 @@ static uint64_t digest(const stage2_baum *b, int hap_bit) {
     return h;
 }
 
-static void stage2_baum_phase(stage2_baum *b, int sample) {
+static void stage2_task(void *worker, int sample) {
+    stage2_baum *b = worker;
     const fixed_phase_data *fpd = b->fpd;
     jrandom r;
     jrandom_init(&r, jrandom_seed_plus(phase_data_seed(b->pd), sample));
     b->todo.n = 0;
-    if (trace_on()) {
+    if (b->traces) {
+        b->traces[sample] = (stage2_trace){.decisions = TRACE_FNV_BASIS};
         /* The T4b digest covers every stage-1 marker. */
         for (int m = 0; m < fpd->n_stage1; ++m) keep(b, m);
     }
@@ -394,14 +401,14 @@ static void stage2_baum_phase(stage2_baum *b, int sample) {
     }
     scan_interval(b, sample, start, fpd->n_markers);
     b->n_states[0] = b->n_states[1] = 0;
-    b->digest[0] = b->digest[1] = 0;
-    b->decisions = TRACE_FNV_BASIS;
     if (b->kept.n == 0) return;
     ensure_rows(b);
     hmm_state_probs_run(&b->hp, sample, b->slot, b->states, b->probs, b->n_states);
-    if (trace_on()) {
-        b->digest[0] = digest(b, 0);
-        b->digest[1] = digest(b, 1);
+    if (b->traces) {
+        for (int i = 0; i < 2; ++i) {
+            b->traces[sample].n_states[i] = b->n_states[i];
+            b->traces[sample].digest[i] = digest(b, i);
+        }
     }
     for (int k = 0; k < b->todo.n; ++k) impute_marker(b, &r, sample, b->todo.v[k]);
     for (int k = 0; k < b->kept.n; ++k) b->slot[b->kept.v[k]] = -1;
@@ -515,43 +522,21 @@ static void trace_stage2_haps(const stage2_haps *s2) {
     free(s.s);
 }
 
-typedef struct {
-    stage2_baum baum;
-    int *n_states;      /* per target haplotype, for trace seam T4b */
-    uint64_t *digest;   /* per target haplotype, T4b */
-    uint64_t *decisions; /* per sample, T4d */
-} stage2_worker;
-
-static void stage2_task(void *worker, int sample) {
-    stage2_worker *sw = worker;
-    stage2_baum_phase(&sw->baum, sample);
-    for (int i = 0; i < 2; ++i) {
-        sw->n_states[(sample << 1) | i] = sw->baum.n_states[i];
-        sw->digest[(sample << 1) | i] = sw->baum.digest[i];
-    }
-    sw->decisions[sample] = sw->baum.decisions;
-}
-
 void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd) {
     low_freq_phase_ibs ibs;
     low_freq_phase_ibs_init(&ibs, pd);
     stage2_haps_init(s2, pd);
-    int n_haps = pd->n_samples << 1;
-    int *n_states = util_malloc((size_t)n_haps * sizeof *n_states);
-    uint64_t *digest = util_malloc((size_t)n_haps * sizeof *digest);
-    uint64_t *decisions = util_malloc((size_t)pd->n_samples * sizeof *decisions);
+    stage2_trace *traces = trace_on() ? util_malloc((size_t)pd->n_samples * sizeof *traces) : NULL;
     int n_threads = parallel_threads(pd->par->nthreads, pd->n_samples);
-    stage2_worker *workers = util_malloc((size_t)n_threads * sizeof *workers);
+    stage2_baum *workers = util_malloc((size_t)n_threads * sizeof *workers);
     for (int t = 0; t < n_threads; ++t) {
-        stage2_baum_init(&workers[t].baum, &ibs, s2);
-        workers[t].n_states = n_states;
-        workers[t].digest = digest;
-        workers[t].decisions = decisions;
+        stage2_baum_init(&workers[t], &ibs, s2);
+        workers[t].traces = traces;
     }
     /* Each sample adds only its own haplotypes; the lists are sorted after,
      * as Java sorts them when read. */
     parallel_for(n_threads, pd->n_samples, workers, sizeof *workers, stage2_task);
-    for (int t = 0; t < n_threads; ++t) stage2_baum_free(&workers[t].baum);
+    for (int t = 0; t < n_threads; ++t) stage2_baum_free(&workers[t]);
     free(workers);
     low_freq_phase_ibs_free(&ibs);
     for (int m = 0; m < pd->fpd->n_markers; ++m) {
@@ -562,17 +547,15 @@ void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd) {
         }
     }
     set_major_alleles(s2);
-    if (trace_on()) {
+    if (traces) {
         for (int s = 0; s < pd->n_samples; ++s) {
             for (int i = 0; i < 2; ++i) {
                 int h = (s << 1) | i;
-                trace_line("T4b", "hap\t%d\t%d\t%" PRIx64, h, n_states[h], digest[h]);
+                trace_line("T4b", "hap\t%d\t%d\t%" PRIx64, h, traces[s].n_states[i], traces[s].digest[i]);
             }
-            trace_line("T4d", "sample\t%d\t%" PRIx64, s, decisions[s]);
+            trace_line("T4d", "sample\t%d\t%" PRIx64, s, traces[s].decisions);
         }
         trace_stage2_haps(s2);
     }
-    free(n_states);
-    free(digest);
-    free(decisions);
+    free(traces);
 }

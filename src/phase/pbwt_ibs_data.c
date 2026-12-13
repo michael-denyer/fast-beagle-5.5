@@ -56,16 +56,15 @@ void pbwt_ibs_data_init(pbwt_ibs_data *d, const phase_data *pd, int n_steps) {
 }
 
 static void advance(pbwt_batch *b, int j) {
-    const int *seq = coded_steps_ids(b->cs, j, b->seq);
-    int n_seq = b->cs->rows[j].n_seq;
-    if (b->bwd) pbwt_div_updater_bwd(&b->u, seq, n_seq, j, b->a, b->d);
-    else pbwt_div_updater_fwd(&b->u, seq, n_seq, j, b->a, b->d);
+    step_view row = coded_steps_at(b->cs, j, b->seq);
+    if (b->bwd) pbwt_div_updater_bwd(&b->u, row.ids, row.n_seq, j, b->a, b->d);
+    else pbwt_div_updater_fwd(&b->u, row.ids, row.n_seq, j, b->a, b->d);
 }
 
 /* The batch and buffer bounds are PbwtIbsData.startStep, endStep,
  * bufferStartStep and bufferEndStep. */
 void pbwt_batch_init(pbwt_batch *b, const pbwt_ibs_data *data, const coded_steps *cs, int batch, bool bwd) {
-    int n = cs->n_haps;
+    int n = cs->snapshot->n_haps;
     int start = batch * data->steps_per_batch;
     int end = min_int((batch + 1) * data->steps_per_batch, data->n_steps);
     b->cs = cs;
