@@ -177,6 +177,50 @@ class OutputFailures(unittest.TestCase):
             with gzip.open(root / "result.vcf.gz", "rt") as f:
                 self.assertEqual([row.split("\t")[0] for row in f if not row.startswith("#")], ["2", "2"])
 
+    def test_failed_rerun_keeps_last_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "result"
+            args = {"out": prefix, "bgen": "phased", "tbi": "true"}
+            first = run({**args, "gt": ROOT / "data/ref.vcf.gz"})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            vcf = prefix.with_suffix(".vcf.gz")
+            vcf.chmod(0o600)
+            previous = {
+                prefix.with_suffix(s): prefix.with_suffix(s).read_bytes() for s in (".vcf.gz", *OPTIONAL_SUFFIXES)
+            }
+            failed = run({**args, "gt": ROOT / "data/target.nan.vcf.gz", "ref": ROOT / "data/ref.nan.vcf.gz", "err": 0})
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("cannot encode a non-finite allele probability", failed.stderr)
+            self.assertIn(failed.stderr.strip(), prefix.with_suffix(".log").read_text())
+            self.assertEqual({p: p.read_bytes() for p in previous}, previous)
+            self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
+
+            target = Path(tmp) / "target.vcf"
+            target.write_text(VCF)
+            completed = run({**args, "gt": target})
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for path, old in previous.items():
+                self.assertNotEqual(path.read_bytes(), old, path)
+            self.assertEqual(vcf.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
+
+    def test_supplied_then_estimated_phase_with_and_without_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target.vcf"
+            target.write_text(
+                VCF + "".join("2" + row[1:].replace("|", "/") for row in VCF.splitlines(True) if row[0] == "1")
+            )
+            outputs = []
+            for name, options in (("plain", {}), ("traced", {"trace": root})):
+                proc = run({"gt": target, "out": root / name, **options})
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("Window 2 [", proc.stdout)
+                with gzip.open(root / f"{name}.vcf.gz", "rt") as f:
+                    outputs.append([line for line in f if not line.startswith("##")])
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual(sum(s.startswith("pd\t") for s in (root / "T3b1.txt").read_text().splitlines()), 2)
+
     def test_reserved_plink_sample(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -336,6 +380,28 @@ class OutputFailures(unittest.TestCase):
                     self.assertFalse(Path(str(prefix) + ".bgen").exists())
                     self.assertFalse(Path(str(prefix) + ".info").exists())
                     self.assertEqual(sample.read_text(), "untouched sample\n")
+
+    def test_late_reference_read_error(self):
+        # The first two chromosomes fit in the first reference block. An
+        # unreadable trailer in a later block must wait for its consumer.
+        header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+
+        def record(chrom, pos):
+            return f"{chrom}\t{pos}\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|0\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gt, ref = root / "target.vcf", root / "ref.vcf.gz"
+            prefix = root / "result"
+            first = header + record(1, 100) + record(2, 100) + record(2, 200)
+            gt.write_text(first)
+            data = first + "".join(record(3, pos) for pos in range(100, 310100, 100))
+            ref.write_bytes(gzip.compress(data.encode())[:-8])
+            proc = run({"gt": gt, "ref": ref, "out": prefix, "bgen": "phased", "tbi": "true"})
+            error = "java.lang.IllegalArgumentException: Window has only one position: CHROM=1 POS=100"
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(proc.stderr.strip().splitlines()[-1], error)
+            self.assertEqual(prefix.with_suffix(".log").read_text().splitlines()[-1], error)
 
     def test_nonfinite_phased_probabilities(self):
         with tempfile.TemporaryDirectory() as tmp:

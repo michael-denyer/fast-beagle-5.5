@@ -31,6 +31,21 @@ class BgenFiles(unittest.TestCase):
                 self.assertFalse(Path(str(prefix) + ".info").exists())
                 self.assertEqual(sample.read_text(), "untouched sample\n")
 
+    def test_publish_rolls_back_after_late_rename_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "result"
+            suffixes = (".vcf.gz", ".vcf.gz.tbi", ".bgen")
+            for suffix in suffixes:
+                prefix.with_suffix(suffix).write_text(f"previous {suffix}\n")
+            proc = subprocess.run(
+                [str(FIXTURE), "rollback", str(prefix)], capture_output=True, text=True, timeout=30, check=False
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(proc.stderr, f"Error replacing {prefix}.sample\n")
+            self.assertEqual(set(Path(tmp).iterdir()), {prefix.with_suffix(s) for s in suffixes})
+            for suffix in suffixes:
+                self.assertEqual(prefix.with_suffix(suffix).read_text(), f"previous {suffix}\n")
+
     def test_closed_partial_members_are_removed(self):
         self.check_mode("partial", expected_exit=1, complete=False)
 

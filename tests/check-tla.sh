@@ -8,7 +8,7 @@
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
+SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
 [ $# -gt 0 ] || set -- "${SPECS[@]}"
 for spec in "$@"; do
   known=0
@@ -74,7 +74,7 @@ EOF
 }
 
 BlockReader() {
-  local invariants="TypeOK SlotsPartition ReaderSlotExclusive InOrder"
+  local invariants="TypeOK SlotsPartition ReaderSlotExclusive InOrder FailureInOrder"
   # The code has BLOCK_READER_SLOTS = 4; Slots = 1 is the boundary where a
   # missing broadcast stalls the pipeline.
   for slots in 1 2 3 4; do
@@ -124,6 +124,15 @@ BgenCleanup() {
 EOF
 }
 
+OutputPublish() {
+  for n in 2 5; do
+    check OutputPublish "members=$n" \
+      "TypeOK IndexMatches Recoverable FinalNames" "Terminates" <<EOF
+  N = $n
+EOF
+  done
+}
+
 VcfIt() {
   # The code has VCF_IT_BATCH = 1024; Init chooses every line's kind and the
   # failing read, so each run covers every input of N lines.
@@ -166,7 +175,7 @@ RefSeqGroup() {
   for model in "3 3 2" "4 3 2" "2 4 3" "4 2 3"; do
     read -r n h m <<< "$model"
     check RefSeqGroup "records=$n haps=$h maxnseq=$m" \
-      "TypeOK OutPrefix PlaceholdersFilled CoderSeqs EmptyCoderFresh GroupOneChrom NoAssert" "Completes" <<EOF
+      "TypeOK OutPrefix BorrowedSubset CoderSeqs EmptyCoderFresh GroupOneChrom NoAssert" "Completes" <<EOF
   N = $n
   H = $h
   MaxNSeq = $m

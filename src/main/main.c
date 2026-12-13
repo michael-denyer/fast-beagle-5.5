@@ -83,7 +83,7 @@ static void phased_overlap_free(phased_overlap *po) {
     *po = (phased_overlap){0, 0, NULL};
 }
 
-static void set_phased_overlap(phased_overlap *po, const window *w, phased_allele_fn allele, const void *ctx) {
+static void set_phased_overlap(phased_overlap *po, const window *w, phased_view phased) {
     int start = w->indices.targ_overlap_start;
     int end = w->indices.targ_next_splice;
     po->n_markers = end - start;
@@ -91,8 +91,24 @@ static void set_phased_overlap(phased_overlap *po, const window *w, phased_allel
     po->alleles = util_malloc((size_t)po->n_haps * sizeof *po->alleles);
     for (int h = 0; h < po->n_haps; ++h) {
         po->alleles[h] = util_malloc((size_t)po->n_markers * sizeof **po->alleles);
-        for (int m = start; m < end; ++m) po->alleles[h][m - start] = allele(ctx, m, h);
+        for (int m = start; m < end; ++m) po->alleles[h][m - start] = phased_allele(phased, m, h);
     }
+}
+
+/* The caller owns both stages until writing and overlap copying finish.
+ * A supplied window still draws a seed in main and traces Java's initial
+ * estimate, but ordinary output needs only the spliced input. */
+static phased_view phase_target(beagle_run *run, const fixed_phase_data *fpd, int64_t seed,
+        phase_data *pd, stage2_haps *s2) {
+    bool supplied = targ_is_phased(fpd->win);
+    if (!supplied || trace_on()) phase_data_init(pd, fpd, run->p, seed);
+    if (supplied) return (phased_view){fpd_spliced_allele, fpd};
+    phase_stage1_variants(run, pd);
+    if (fpd->n_stage1 == fpd->n_markers) return (phased_view){stage1_allele, pd};
+    int64_t t0 = run_stats_nanos();
+    phase_ls_run_stage2(s2, pd);
+    run_stats_stage2(&run->rs, run_stats_nanos() - t0);
+    return (phased_view){stage2_haps_allele, s2};
 }
 
 /* Main.phaseAndImpute for one window: phases the target genotypes, then
@@ -102,40 +118,22 @@ static void set_phased_overlap(phased_overlap *po, const window *w, phased_allel
 static void phase_window(beagle_run *run, const fixed_phase_data *fpd, int64_t seed, phased_overlap *next) {
     const par *p = run->p;
     const window *w = fpd->win;
-    phase_data pd;
-    phase_data_init(&pd, fpd, p, seed);
+    phase_data pd = {0};
     stage2_haps s2 = {0};
-    phased_allele_fn allele;
-    const void *ctx;
-    if (targ_is_phased(w)) {
-        allele = fpd_spliced_allele;
-        ctx = fpd;
-    } else {
-        phase_stage1_variants(run, &pd);
-        if (fpd->n_stage1 == fpd->n_markers) {
-            allele = stage1_allele;
-            ctx = &pd;
-        } else {
-            int64_t t0 = run_stats_nanos();
-            phase_ls_run_stage2(&s2, &pd);
-            run_stats_stage2(&run->rs, run_stats_nanos() - t0);
-            allele = stage2_haps_allele;
-            ctx = &s2;
-        }
-    }
+    phased_view phased = phase_target(run, fpd, seed, &pd, &s2);
     if (w->indices.n_markers != w->indices.n_targ_markers) {
         int64_t t0 = run_stats_nanos();
         imp_data id;
-        imp_data_init(&id, p, w, sliding_window_targ_samples(run->sw), allele, ctx, sliding_window_gen_map(run->sw));
+        imp_data_init(&id, p, w, sliding_window_targ_samples(run->sw), phased, sliding_window_gen_map(run->sw));
         state_probs *sp = imp_ls_state_probs(&id, p);
         imputed_writer_print(&run->ww, &id, sp, p, w->indices.prev_splice, w->indices.next_splice);
         state_probs_free(sp);
         imp_data_free(&id);
         run_stats_imputation(&run->rs, run_stats_nanos() - t0);
     } else {
-        window_writer_print_phased(&run->ww, w, w->indices.targ_prev_splice, w->indices.targ_next_splice, allele, ctx);
+        window_writer_print_phased(&run->ww, w, w->indices.targ_prev_splice, w->indices.targ_next_splice, phased);
     }
-    set_phased_overlap(next, w, allele, ctx);
+    set_phased_overlap(next, w, phased);
     stage2_haps_free(&s2);
     phase_data_free(&pd);
 }
@@ -144,10 +142,14 @@ int main(int argc, char **argv) {
     par p;
     par_parse(&p, argc - 1, argv + 1);
     run_outputs *outputs = run_outputs_new(&p);
+    /* Beagle checks the prefix before the window/overlap relation. */
+    if (p.window < 1.1 * p.overlap)
+        util_exit("ERROR: The \"window\" parameter must be at least 1.1 times the \"overlap\" parameter");
     if (p.trace != NULL) trace_init(p.trace, outputs);
-    bgen_files_register_cleanup();
     beagle_run run = {.p = &p};
     run_stats_open(&run.rs, &p, outputs, argv[0]);
+    run_outputs_stage(outputs, &p);
+    bgen_files_register_cleanup();
     run.sw = sliding_window_open(&p);
     window_writer_open(&run.ww, &p, outputs, sliding_window_targ_samples(run.sw));
     jrandom rand;
@@ -173,6 +175,7 @@ int main(int argc, char **argv) {
     }
     phased_overlap_free(&overlap);
     window_writer_close(&run.ww);   /* before the samples it holds are freed */
+    run_outputs_publish(outputs);
     run_stats_close(&run.rs, sliding_window_cum_targ_markers(run.sw), sliding_window_cum_markers(run.sw));
     sliding_window_close(run.sw);
     trace_close();

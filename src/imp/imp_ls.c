@@ -213,13 +213,25 @@ static float set_bwd_value(imp_ls_baum *b, int m, int n_states, float last_sum) 
     return bwd_val_sum;
 }
 
+/* One owned payload per target haplotype. Equal offsets denote empty clusters. */
+struct state_probs {
+    int n_targ_haps, n_clusters;
+    kept_state **blocks;
+    size_t *offsets;
+};
+
+cluster_probs state_probs_at(const state_probs *sp, int hap, int cluster) {
+    const size_t *range = sp->offsets + (size_t)hap * ((size_t)sp->n_clusters + 1) + cluster;
+    return (cluster_probs){(int)(range[1] - range[0]), sp->blocks[hap] + range[0]};
+}
+
 /* StateProbsFactory.stateProbs: the kept states of haplotype targ_hap, gathered
  * in b->buf and then copied once into the haplotype's own block. */
 static void keep_state_probs(imp_ls_baum *b, int n_states, int targ_hap, state_probs *out) {
     int n = b->id->n_clusters;
     float threshold = 0.9999f / n_states;
     if (!(threshold < 0.005f)) threshold = 0.005f;
-    cluster_probs *cps = &out->cluster[(size_t)targ_hap * (size_t)n];
+    size_t *offsets = out->offsets + (size_t)targ_hap * ((size_t)n + 1);
     size_t total = 0;
     for (int m = 0; m < n; ++m) {
         int m_p1 = m < n - 1 ? m + 1 : m;
@@ -234,7 +246,7 @@ static void keep_state_probs(imp_ls_baum *b, int n_states, int targ_hap, state_p
             b->buf_cap = 2 * (total + (size_t)kept);
             b->buf = util_realloc(b->buf, b->buf_cap * sizeof *b->buf);
         }
-        cps[m].n = kept;
+        offsets[m] = total;
         for (int k = 0; k < kept; ++k) {
             int j = b->kept[k];
             b->buf[total + (size_t)k] = (kept_state){hap[j], fwd[j], fwd_p1[j]};
@@ -244,15 +256,13 @@ static void keep_state_probs(imp_ls_baum *b, int n_states, int targ_hap, state_p
     kept_state *block = util_malloc(total * sizeof *block);
     /* With no kept states buf may still be NULL, which memcpy may not receive. */
     if (total > 0) memcpy(block, b->buf, total * sizeof *block);
-    for (int m = 0; m < n; ++m) {
-        cps[m].s = block;
-        block += cps[m].n;
-    }
+    offsets[n] = total;
+    out->blocks[targ_hap] = block;
 }
 
 static int impute(imp_ls_baum *b, int targ_hap, state_probs *out, uint64_t *states_digest) {
     const imp_data *id = b->id;
-    int n_states = imp_states_ibs_states(&b->states, targ_hap, b->mismatch, trace_on() ? states_digest : NULL);
+    int n_states = imp_states_ibs_states(&b->states, targ_hap, b->mismatch, states_digest);
     set_fwd_values(b, n_states);
     for (int j = 0; j < n_states; ++j) b->bwd_val[j] = 1.0f / n_states;
     float last_sum = 1.0f;
@@ -264,12 +274,12 @@ static int impute(imp_ls_baum *b, int targ_hap, state_probs *out, uint64_t *stat
 static uint64_t probs_digest(const state_probs *sp, int targ_hap) {
     uint64_t h = TRACE_FNV_BASIS;
     for (int m = 0; m < sp->n_clusters; ++m) {
-        const cluster_probs *cp = state_probs_at(sp, targ_hap, m);
-        h = trace_fold(h, (uint32_t)cp->n);
-        for (int k = 0; k < cp->n; ++k) {
-            h = trace_fold(h, (uint32_t)cp->s[k].ref_hap);
-            h = trace_fold(h, jnum_float_bits(cp->s[k].prob));
-            h = trace_fold(h, jnum_float_bits(cp->s[k].prob_p1));
+        cluster_probs cp = state_probs_at(sp, targ_hap, m);
+        h = trace_fold(h, (uint32_t)cp.n);
+        for (int k = 0; k < cp.n; ++k) {
+            h = trace_fold(h, (uint32_t)cp.s[k].ref_hap);
+            h = trace_fold(h, jnum_float_bits(cp.s[k].prob));
+            h = trace_fold(h, jnum_float_bits(cp.s[k].prob_p1));
         }
     }
     return h;
@@ -304,22 +314,29 @@ static void baum_free(imp_ls_baum *b) {
 }
 
 typedef struct {
+    int n_states;
+    uint64_t digest;
+} imp_trace;
+
+typedef struct {
     imp_ls_baum baum;
     state_probs *sp;
-    int *n_states;            /* per haplotype, for trace seam T5c */
-    uint64_t *states_digest;  /* per haplotype, T5c */
+    imp_trace *traces;  /* T5c, only while tracing */
 } imp_worker;
 
 static void imp_task(void *worker, int h) {
     imp_worker *iw = worker;
-    iw->n_states[h] = impute(&iw->baum, h, iw->sp, &iw->states_digest[h]);
+    imp_trace *row = iw->traces ? &iw->traces[h] : NULL;
+    int n_states = impute(&iw->baum, h, iw->sp, row ? &row->digest : NULL);
+    if (row) row->n_states = n_states;
 }
 
 static state_probs *state_probs_create(int n_targ_haps, int n_clusters) {
     state_probs *sp = util_malloc(sizeof *sp);
     sp->n_targ_haps = n_targ_haps;
     sp->n_clusters = n_clusters;
-    sp->cluster = util_malloc((size_t)n_targ_haps * (size_t)n_clusters * sizeof *sp->cluster);
+    sp->blocks = util_malloc((size_t)n_targ_haps * sizeof *sp->blocks);
+    sp->offsets = util_malloc((size_t)n_targ_haps * ((size_t)n_clusters + 1) * sizeof *sp->offsets);
     return sp;
 }
 
@@ -328,34 +345,32 @@ state_probs *imp_ls_state_probs(const imp_data *id, const par *p) {
     imp_ibs_init(&ibs, id, p);
     int n = id->n_targ_haps;
     state_probs *sp = state_probs_create(n, id->n_clusters);
-    int *n_states = util_malloc((size_t)n * sizeof *n_states);
-    uint64_t *states_digest = util_malloc((size_t)n * sizeof *states_digest);
+    imp_trace *traces = trace_on() ? util_malloc((size_t)n * sizeof *traces) : NULL;
     int n_threads = parallel_threads(p->nthreads, n);
     imp_worker *workers = util_malloc((size_t)n_threads * sizeof *workers);
     for (int t = 0; t < n_threads; ++t) {
         baum_init(&workers[t].baum, id, &ibs, p->imp_states);
         workers[t].sp = sp;
-        workers[t].n_states = n_states;
-        workers[t].states_digest = states_digest;
+        workers[t].traces = traces;
     }
     /* Each haplotype's result depends only on the haplotype. */
     parallel_for(n_threads, n, workers, sizeof *workers, imp_task);
     for (int t = 0; t < n_threads; ++t) baum_free(&workers[t].baum);
     free(workers);
     imp_ibs_free(&ibs);
-    if (trace_on()) {
+    if (traces) {
         for (int h = 0; h < n; ++h) {
-            trace_line("T5c", "hap\t%d\t%d\t%" PRIx64 "\t%" PRIx64, h, n_states[h], states_digest[h],
+            trace_line("T5c", "hap\t%d\t%d\t%" PRIx64 "\t%" PRIx64, h, traces[h].n_states, traces[h].digest,
                     probs_digest(sp, h));
         }
     }
-    free(n_states);
-    free(states_digest);
+    free(traces);
     return sp;
 }
 
 void state_probs_free(state_probs *sp) {
-    for (int h = 0; h < sp->n_targ_haps; ++h) free(state_probs_at(sp, h, 0)->s);
-    free(sp->cluster);
+    for (int h = 0; h < sp->n_targ_haps; ++h) free(sp->blocks[h]);
+    free(sp->blocks);
+    free(sp->offsets);
     free(sp);
 }

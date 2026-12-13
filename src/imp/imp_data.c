@@ -96,7 +96,7 @@ static int code_targ(const imp_data *id, int start, int end, int **seq_map, int 
         memset(seq_map[j], 0, size * sizeof **seq_map);
         seq_cnt = 1;
         for (int h = 0; h < id->n_targ_haps; ++h) {
-            size_t index = (size_t)n_alleles * (size_t)targ_seq[h] + (size_t)id->targ_allele(id->targ_ctx, m, h);
+            size_t index = (size_t)n_alleles * (size_t)targ_seq[h] + (size_t)phased_allele(id->phased, m, h);
             if (seq_map[j][index] == 0) seq_map[j][index] = seq_cnt++;
             targ_seq[h] = seq_map[j][index];
         }
@@ -200,10 +200,9 @@ static void trace(const imp_data *id, float err_rate) {
 }
 
 void imp_data_init(imp_data *id, const par *p, const window *w, const samples *targ_samples,
-        phased_allele_fn targ_allele, const void *targ_ctx, const genetic_map *gm) {
+        phased_view phased, const genetic_map *gm) {
     id->w = w;
-    id->targ_allele = targ_allele;
-    id->targ_ctx = targ_ctx;
+    id->phased = phased;
     const marker **markers = util_malloc((size_t)w->n_targ * sizeof *markers);
     for (int m = 0; m < w->n_targ; ++m) markers[m] = &w->targ[m]->marker;
     double *targ_pos = cum_pos(gm, markers, w->n_targ);

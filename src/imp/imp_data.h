@@ -35,8 +35,7 @@ typedef struct {
  * between clusters. */
 typedef struct {
     const window *w;
-    phased_allele_fn targ_allele;   /* the phased target */
-    const void *targ_ctx;
+    phased_view phased;
     int n_clusters;
     int *targ_clust_start_end;   /* n_clusters + 1 target marker boundaries */
     int *ref_cluster_start;
@@ -54,7 +53,7 @@ typedef struct {
 
 /* new ImpData(par, window, phasedTarg, map). Writes trace seam T5a. */
 void imp_data_init(imp_data *id, const par *p, const window *w, const samples *targ_samples,
-        phased_allele_fn targ_allele, const void *targ_ctx, const genetic_map *gm);
+        phased_view phased, const genetic_map *gm);
 /* ImpData.allele(cluster, hap): hap's sequence in the cluster. */
 static inline int imp_data_seq(const imp_data *id, int cluster, int hap) {
     const hap_seq_map *hs = &id->hap_to_seq[cluster];

@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
     run_outputs *out = run_outputs_new(&p);
     window_writer ww;
     window_writer_open(&ww, &p, out, &s);
+    window_writer_print_records(&ww, 0, 0, NULL, NULL, NULL);
 
     marker mks[FIVE_ITEMS * 5];
     for (int i = 0; i < FIVE_ITEMS * 5; ++i) {
@@ -93,7 +94,7 @@ int main(int argc, char **argv) {
         targ[m] = &recs[m];
     }
     window w = {.n_targ = PHASED_MARKERS, .targ = targ};
-    window_writer_print_phased(&ww, &w, 0, PHASED_MARKERS, allele, NULL);
+    window_writer_print_phased(&ww, &w, 0, PHASED_MARKERS, (phased_view){allele, NULL});
     for (int m = 0; m < PHASED_MARKERS; ++m) marker_free(&recs[m].marker);
     free(targ);
     free(recs);

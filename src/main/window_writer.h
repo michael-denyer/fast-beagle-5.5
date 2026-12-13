@@ -93,8 +93,8 @@ void window_writer_print_records(window_writer *ww, int n_items, int max_recs, o
 
 /* WindowWriter.printPhased: records for target markers [start, end) of w,
  * haploid samples with one allele, formatted on nthreads threads and written
- * in marker order. allele is called from those threads at once. */
-void window_writer_print_phased(window_writer *ww, const window *w, int start, int end, phased_allele_fn allele, const void *ctx);
+ * in marker order. The phased view is read concurrently. */
+void window_writer_print_phased(window_writer *ww, const window *w, int start, int end, phased_view phased);
 void window_writer_close(window_writer *ww);
 
 #endif

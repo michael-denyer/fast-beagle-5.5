@@ -120,8 +120,8 @@ static void ref_hap_hash_init(ref_hap_hash *rh, alt_lists *al, const imp_data *i
     int *hap2i = util_malloc((size_t)(id->n_ref_haps > 0 ? id->n_ref_haps : 1) * sizeof *hap2i);
     memset(hap2i, 0, (size_t)id->n_ref_haps * sizeof *hap2i);
     for (int h = 0; h < id->n_targ_haps; ++h) {
-        const cluster_probs *cp = state_probs_at(sp, h, cluster);
-        for (int k = 0; k < cp->n; ++k) hap2i[cp->s[k].ref_hap] = 1;
+        cluster_probs cp = state_probs_at(sp, h, cluster);
+        for (int k = 0; k < cp.n; ++k) hap2i[cp.s[k].ref_hap] = 1;
     }
     int n = 0;
     for (int hap = 0; hap < id->n_ref_haps; ++hap) n += hap2i[hap];
@@ -157,26 +157,26 @@ static void set_alleles(const alt_lists *al, int index, int *alleles) {
  * over states whose haplotypes hash alike, spread over their alleles at the
  * reference markers of al. Markers before clust_end take the cluster's
  * probabilities; later ones weight them against the next cluster's. */
-static void set_al_probs(const imp_data *id, const cluster_probs *cp, const ref_hap_hash *rh, const alt_lists *al,
+static void set_al_probs(const imp_data *id, cluster_probs cp, const ref_hap_hash *rh, const alt_lists *al,
         int clust_end, float **al_probs, int *alleles, int_list *indices, int_list *hashes, float *seq_probs,
         float *seq_probs_p1) {
     int ref_start = al->start, ref_end = al->end;
     int mid = clust_end < ref_start ? ref_start : clust_end;
     if (mid > ref_end) mid = ref_end;
     indices->n = hashes->n = 0;
-    for (int j = 0; j < cp->n; ++j) {
-        int index = rh->hap2i[cp->s[j].ref_hap];
+    for (int j = 0; j < cp.n; ++j) {
+        int index = rh->hap2i[cp.s[j].ref_hap];
         int hash = rh->i2hash[index];
         int i = 0;
         while (i < hashes->n && hashes->v[i] != hash) ++i;
         if (i == hashes->n) {
             int_list_add(indices, index);
             int_list_add(hashes, hash);
-            seq_probs[i] = cp->s[j].prob;
-            seq_probs_p1[i] = cp->s[j].prob_p1;
+            seq_probs[i] = cp.s[j].prob;
+            seq_probs_p1[i] = cp.s[j].prob_p1;
         } else {
-            seq_probs[i] += cp->s[j].prob;
-            seq_probs_p1[i] += cp->s[j].prob_p1;
+            seq_probs[i] += cp.s[j].prob;
+            seq_probs_p1[i] += cp.s[j].prob_p1;
         }
     }
     int n_seq = hashes->n;
@@ -270,7 +270,7 @@ static int build_piece(out_rec *recs, const window_writer *ww, const imp_data *i
     int_list hashes = {0};
     int max_states = 0;
     for (int h = 0; h < id->n_targ_haps; ++h) {
-        int n_kept = state_probs_at(sp, h, cluster)->n;
+        int n_kept = state_probs_at(sp, h, cluster).n;
         if (n_kept > max_states) max_states = n_kept;
     }
     float *seq_probs = util_malloc((size_t)(max_states > 0 ? max_states : 1) * sizeof *seq_probs);
@@ -287,8 +287,8 @@ static int build_piece(out_rec *recs, const window_writer *ww, const imp_data *i
                  * haplotype h + 1 even for a haploid sample. */
                 for (int a = 0; a < n_al; ++a) a1[mm][a] = a2[mm][a] = 0.0f;
                 int targ_m = w->indices.marker_to_targ_marker[ref_start + mm];
-                a1[mm][id->targ_allele(id->targ_ctx, targ_m, h)] = 1.0f;
-                a2[mm][id->targ_allele(id->targ_ctx, targ_m, h + 1)] = 1.0f;
+                a1[mm][phased_allele(id->phased, targ_m, h)] = 1.0f;
+                a2[mm][phased_allele(id->phased, targ_m, h + 1)] = 1.0f;
             }
             window_writer_rec_probs(&recs[mm], a1[mm], a2[mm]);
             for (int a = 0; a < n_al; ++a) a1[mm][a] = a2[mm][a] = 0.0f;
@@ -341,22 +341,30 @@ static void trace_item(const void *ctx, int item, int j, const out_rec *r) {
     window_writer_rec_trace(r, c->pieces[item].cluster, c->pieces[item].start + j);
 }
 
+typedef struct {
+    piece *pieces;
+    split_cluster *splits;
+    int n_pieces, n_splits, width;
+} piece_plan;
+
 /* Splits the window's clusters into pieces of at most PIECE_RECORDS
  * reference markers, in cluster order, and lists the clusters that split.
  * The pieces of a split cluster point to its hash, which is built later. */
-static piece *make_pieces(const imp_data *id, int start, int end, int *n_pieces, split_cluster **splits, int *n_splits) {
+static piece_plan make_pieces(const imp_data *id, int start, int end) {
     /* each split cluster has more than PIECE_RECORDS markers, and adds
      * fewer than n / PIECE_RECORDS pieces beyond its first */
     int max_splits = (end - start) / PIECE_RECORDS + 1;
     piece *pieces = util_malloc((size_t)(id->n_clusters + max_splits) * sizeof *pieces);
     split_cluster *sc = util_malloc((size_t)max_splits * sizeof *sc);
-    int np = 0, ns = 0;
+    int np = 0, ns = 0, width = 0;
     for (int c = 0; c < id->n_clusters; ++c) {
         int ref_start, clust_end, ref_end;
         cluster_bounds(id, c, start, end, &ref_start, &clust_end, &ref_end);
         if (ref_start >= ref_end) continue;
         int n = ref_end - ref_start;
-        int k = (n + PIECE_RECORDS - 1) / PIECE_RECORDS;
+        int k = 1 + (n - 1) / PIECE_RECORDS;
+        int widest = 1 + (n - 1) / k;  /* longest of k balanced pieces */
+        if (widest > width) width = widest;
         const ref_hap_hash *rh = NULL;
         if (k > 1) {
             sc[ns] = (split_cluster){c, ref_start, ref_end, {0}};
@@ -367,20 +375,15 @@ static piece *make_pieces(const imp_data *id, int start, int end, int *n_pieces,
                     clust_end, rh};
         }
     }
-    *n_pieces = np;
-    *n_splits = ns;
-    *splits = sc;
-    return pieces;
+    return (piece_plan){pieces, sc, np, ns, width};
 }
 
 void imputed_writer_print(window_writer *ww, const imp_data *id, const state_probs *sp, const par *p, int start, int end) {
-    int n_pieces, n_splits;
-    split_cluster *splits;
-    piece *pieces = make_pieces(id, start, end, &n_pieces, &splits, &n_splits);
-    build_ctx ctx = {ww, id, sp, pieces, splits};
-    parallel_for(p->nthreads, n_splits, &ctx, 0, hash_task);
-    window_writer_print_records(ww, n_pieces, PIECE_RECORDS, build_item, trace_on() ? trace_item : NULL, &ctx);
-    for (int s = 0; s < n_splits; ++s) ref_hap_hash_free(&splits[s].rh);
-    free(splits);
-    free(pieces);
+    piece_plan plan = make_pieces(id, start, end);
+    build_ctx ctx = {ww, id, sp, plan.pieces, plan.splits};
+    parallel_for(parallel_threads(p->nthreads, plan.n_splits), plan.n_splits, &ctx, 0, hash_task);
+    window_writer_print_records(ww, plan.n_pieces, plan.width, build_item, trace_on() ? trace_item : NULL, &ctx);
+    for (int s = 0; s < plan.n_splits; ++s) ref_hap_hash_free(&plan.splits[s].rh);
+    free(plan.splits);
+    free(plan.pieces);
 }

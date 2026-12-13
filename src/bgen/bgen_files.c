@@ -31,7 +31,7 @@ FILE *bgen_files_open(const run_outputs *out, run_output_file file) {
     pthread_mutex_lock(&lock);
     assert(n_created < (int)(sizeof created / sizeof *created));
     FILE *stream = finished ? NULL : run_outputs_open_stream(out, file, &conflict);
-    if (stream != NULL) created[n_created++] = path;
+    if (stream != NULL) created[n_created++] = run_outputs_work_path(out, file);
     pthread_mutex_unlock(&lock);
     if (conflict) util_exit(PROGRAM ": output file %s aliases %s", path, conflict);
     return stream;

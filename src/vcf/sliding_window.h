@@ -38,8 +38,15 @@ typedef struct {
 } window;
 
 /* Target haplotype hap's phased allele at target marker m of a window, from
- * the phasing result ctx. */
-typedef int (*phased_allele_fn)(const void *ctx, int m, int hap);
+ * the borrowed result of the selected phasing stage. */
+typedef struct {
+    int (*at)(const void *ctx, int m, int hap);
+    const void *ctx;
+} phased_view;
+
+static inline int phased_allele(phased_view view, int m, int hap) {
+    return view.at(view.ctx, m, hap);
+}
 
 /* Reads windows of window= cM (at most window-markers= markers) that overlap
  * by overlap= cM, as Beagle's SlidingWindow implementations do. */

@@ -23,7 +23,6 @@
 #include "blbutil/utilities.h"
 #include "jcompat/jmath.h"
 #include "jcompat/jnum.h"
-#include "main/run_outputs.h"
 
 /* Validate.argsToMap, kept in argument order; `used` marks removed keys.
  * Values point into argv, so the parameters taken from them outlive the map. */
@@ -139,14 +138,6 @@ static bool boolean_arg(args_map *m, const char *key, bool def) {
     util_exit("%s is not \"true\" or \"false\"", v);
 }
 
-/* Main.checkOutputPrefix and Main.parameters, after Par has read every argument. */
-static void check_parameters(const par *p) {
-    run_outputs_check(p);
-    if (p->window < 1.1 * p->overlap) {
-        util_exit("ERROR: The \"window\" parameter must be at least 1.1 times the \"overlap\" parameter");
-    }
-}
-
 float par_err(const par *p, int n_haps) {
     return p->err >= 0 ? p->err : par_li_stephens_p_mismatch(n_haps);
 }
@@ -248,5 +239,4 @@ void par_parse(par *p, int argc, char **argv) {
     free(m.key);
     free(m.value);
     free(m.used);
-    check_parameters(p);
 }
