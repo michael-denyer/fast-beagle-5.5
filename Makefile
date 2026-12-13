@@ -35,7 +35,7 @@ JCOMPAT_FIXTURES := random math numbers utf8 parse parseint pqueue search
 LIBDEFLATE_OBJ := $(patsubst %.c,build/obj/%.o,$(wildcard third_party/libdeflate/lib/*.c third_party/libdeflate/lib/*/*.c))
 BEAGLE_OBJ := $(sort $(patsubst src/%.c,build/obj/%.o,$(wildcard src/*/*.c)) $(JCOMPAT_OBJ) $(LIBDEFLATE_OBJ))
 
-.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-oom check-interval check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
+.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-oom check-interval check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: build/beagle
@@ -148,6 +148,13 @@ check-hmm-updater: build/phase/hmm_updater_test
 build/phase/hmm_updater_test: tests/phase/hmm_updater_test.c build/obj/phase/hmm_updater.o
 	@mkdir -p $(@D)
 	$(LINK)
+
+check-state-probs: build/imp/state_probs_test
+	./build/imp/state_probs_test
+
+build/imp/state_probs_test: tests/imp/state_probs_test.c src/imp/imp_ls.c $(filter-out build/obj/main/main.o build/obj/imp/imp_ls.o,$(BEAGLE_OBJ))
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/imp/imp_ls.c,$^) -lhts $(LDLIBS)
 
 check-pbwt-neighbors: build/phase/pbwt_neighbors_test
 	./build/phase/pbwt_neighbors_test

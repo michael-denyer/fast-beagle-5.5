@@ -112,6 +112,7 @@ step core block-reader make check-block-reader
 step core sliding-window make check-sliding-window
 step core snv-perms make check-snv-perms
 step core hmm-updater make check-hmm-updater
+step core state-probs make check-state-probs
 step core pbwt-neighbors make check-pbwt-neighbors
 step core pbwt-storage make check-pbwt-storage
 step core security make check-security check-security-refusals
