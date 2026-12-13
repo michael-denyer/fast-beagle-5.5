@@ -66,11 +66,14 @@ void bgen_scratch_free(bgen_scratch *sc);
 /* Readies rec, or a new record when rec is NULL, for marker mk, which must
  * outlive bgen_writer_put. Set each sample's call before encoding. */
 bgen_rec *bgen_rec_begin(const bgen_writer *bw, bgen_rec *rec, const marker *mk);
-/* Sample s's fields as the VCF record prints them: its GT alleles (a2
- * unused for a haploid sample), its DS string (NULL when the record prints
- * no DS) and each haplotype's allele probabilities, summing to 1 (p2 NULL
- * for a haploid sample, both NULL when the GT alleles are certain). */
-void bgen_rec_set_call(bgen_rec *rec, int s, int a1, int a2, const char *ds, const float *p1, const float *p2);
+/* Capture an exact genotype, including the imputed homozygous-reference
+ * shortcut. PLINK2 uses the printed DS when present (borrowed through encode).
+ * The second allele is unused for a haploid sample. */
+void bgen_rec_set_gt(bgen_rec *rec, int s, int a1, int a2, const char *ds);
+/* Capture a probability-derived call. PLINK2 uses the VCF genotype and DS.
+ * Phased BGEN quantises the scaled probabilities now, before buffer reuse.
+ * p2 is NULL only for a haploid sample. */
+void bgen_rec_set_probs(bgen_rec *rec, int s, int a1, int a2, const char *ds, const float *p1, const float *p2);
 void bgen_rec_free(bgen_rec *rec);
 /* Encodes a record whose calls are all set, given its INFO field as
  * printed, and releases the calls. Reads only the writer's settings, so

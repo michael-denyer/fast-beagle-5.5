@@ -51,12 +51,6 @@ static const char *r2_str(float x) {
     return r2_vals[i];
 }
 
-typedef struct {
-    int a1, a2;
-    const char *ds;
-    const float *p1, *p2;
-} out_call;
-
 static void scale(float *fa, int n) {
     float sum = 0.0f;
     for (int j = 0; j < n; ++j) sum += fa[j];
@@ -83,14 +77,15 @@ static void put_sep(kstring_t *s, int first) {
 /* ImputedRecBuilder.addSampleData for a diploid sample: returns what its
  * fields printed, with a1 and a2 scaled to sum to 1 unless they were
  * certain. */
-static out_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, const kstring_t *hom_ref) {
+static void add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, const kstring_t *hom_ref) {
     int n = rb->n_alleles;
     kstring_t *s = &rb->fields;
     rb->hap_cnt += 2;
     if (trace_on()) rb->digest = fold_probs(fold_probs(rb->digest, a1, n), a2, n);
     if (a1[0] == 1.0f && a2[0] == 1.0f && n < 5) {
         kputs(hom_ref[n].s, s);
-        return (out_call){0, 0, n > 1 ? ds_vals[0] : NULL, NULL, NULL};
+        if (rb->bgen) bgen_rec_set_gt(rb->bgen, rb->n_samples, 0, 0, n > 1 ? ds_vals[0] : NULL);
+        return;
     }
     scale(a1, n);
     scale(a2, n);
@@ -130,10 +125,10 @@ static out_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp,
             }
         }
     }
-    return (out_call){allele1, allele2, ds1, a1, a2};
+    if (rb->bgen) bgen_rec_set_probs(rb->bgen, rb->n_samples, allele1, allele2, ds1, a1, a2);
 }
 
-static out_call add_haploid(out_rec *rb, float *a1, bool ap) {
+static void add_haploid(out_rec *rb, float *a1, bool ap) {
     int n = rb->n_alleles;
     kstring_t *s = &rb->fields;
     ++rb->hap_cnt;
@@ -159,7 +154,7 @@ static out_call add_haploid(out_rec *rb, float *a1, bool ap) {
             kputs(ds(a1[a]), s);
         }
     }
-    return (out_call){allele1, 0, ds1, a1, NULL};
+    if (rb->bgen) bgen_rec_set_probs(rb->bgen, rb->n_samples, allele1, 0, ds1, a1, NULL);
 }
 
 static float r2(const out_rec *rb, int allele, int n_input_targ_haps) {
@@ -358,13 +353,6 @@ static void rec_free(out_rec *r) {
     *r = (out_rec){0};
 }
 
-/* Capture before the producer reuses its probability buffers. PLINK2 keeps
- * the printed DS string; phased BGEN quantises the scaled probabilities. */
-static void capture_call(out_rec *r, out_call c) {
-    if (r->bgen != NULL) bgen_rec_set_call(r->bgen, r->n_samples, c.a1, c.a2, c.ds, c.p1, c.p2);
-    ++r->n_samples;
-}
-
 void window_writer_rec_gt(out_rec *r, int a1, int a2) {
     kputc('\t', &r->fields);
     kputw(a1, &r->fields);
@@ -374,15 +362,15 @@ void window_writer_rec_gt(out_rec *r, int a1, int a2) {
         kputc('|', &r->fields);
         kputw(a2, &r->fields);
     }
-    capture_call(r, (out_call){a1, a2, NULL, NULL, NULL});
+    if (r->bgen) bgen_rec_set_gt(r->bgen, r->n_samples, a1, a2, NULL);
+    ++r->n_samples;
 }
 
 void window_writer_rec_probs(out_rec *r, float *p1, float *p2) {
     const window_writer *ww = r->writer;
-    out_call c = ww->samples->is_diploid[r->n_samples]
-        ? add_diploid(r, p1, p2, ww->ap, ww->gp, ww->hom_ref)
-        : add_haploid(r, p1, ww->ap);
-    capture_call(r, c);
+    if (ww->samples->is_diploid[r->n_samples]) add_diploid(r, p1, p2, ww->ap, ww->gp, ww->hom_ref);
+    else add_haploid(r, p1, ww->ap);
+    ++r->n_samples;
 }
 
 /* Completes INFO, checks the sample count and encodes BGEN on any thread,
