@@ -227,13 +227,20 @@ void run_outputs_stage(run_outputs *out, const par *p) {
     out->staging_dir = util_malloc(len);
     snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
     if (!mkdtemp(out->staging_dir)) {
-        int err = errno;
+        if (errno != EACCES && errno != EPERM) util_exit("Error staging %s: %s", p->out, strerror(errno));
         /* Direct writes recreate the index and create any missing output after
-         * rewriting the others. Refuse those now, before the old files change. */
+         * rewriting the others. Unless the directory takes files, refuse those
+         * now, before the old files change. */
         bool creates = p->tbi;
         for (int f = 0; f < RUN_OUTPUT_COUNT; ++f)
             creates |= out->paths[f] && f != RUN_OUTPUT_LOG && !out->files[f].existed;
-        if ((err != EACCES && err != EPERM) || creates) util_exit("Error staging %s: %s", p->out, strerror(err));
+        if (creates) {
+            snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
+            int fd = mkstemp(out->staging_dir);
+            if (fd < 0) util_exit("Error staging %s: %s", p->out, strerror(errno));
+            close(fd);
+            unlink(out->staging_dir);
+        }
         free(out->staging_dir);
         out->staging_dir = NULL;
         return;

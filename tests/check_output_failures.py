@@ -3,6 +3,7 @@
 
 import gzip
 import os
+import pwd
 import signal
 import subprocess
 import sys
@@ -275,6 +276,24 @@ class OutputFailures(unittest.TestCase):
             self.assertEqual(indexed.returncode, 1, indexed.stderr)
             self.assertIn(f"Error staging {prefix}: ", indexed.stderr)
             self.assertEqual(vcf.read_bytes(), rewritten)
+
+    def test_rerun_where_only_subdirectories_are_denied(self):
+        if sys.platform != "darwin" or os.geteuid() == 0:
+            self.skipTest("needs a macOS access control entry that applies to this user")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            prefix = out_dir / "result"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            deny = f"{pwd.getpwuid(os.getuid()).pw_name} deny add_subdirectory"
+            subprocess.run(["chmod", "+a", deny, out_dir], check=True)
+            try:
+                rerun = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "tbi": "true"})
+            finally:
+                subprocess.run(["chmod", "-N", out_dir], check=True)
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertTrue(Path(f"{prefix}.vcf.gz.tbi").is_file())
 
     def test_interrupted_rerun_removes_staged_files(self):
         with tempfile.TemporaryDirectory() as tmp:
