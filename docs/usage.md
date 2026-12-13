@@ -68,7 +68,11 @@ Both `bgen=` modes also write `<out>.info`, the fields BGEN has no place for. Th
 
 ### Failed runs
 
-If a `bgen=` run fails before the BGEN files are complete, it removes the `.bgen`, `.info` and `.sample` it has created. `bgen=phased` refuses nonfinite allele probabilities, which can arise with `err=0`, because BGEN cannot represent them. VCF-only output retains Beagle's `NaN` values.
+For a fresh prefix, a failed run can leave a partial VCF. If a `bgen=` run fails before the BGEN files are complete, it removes the `.bgen`, `.info` and `.sample` it has created. `bgen=phased` refuses nonfinite allele probabilities, which can arise with `err=0`, because BGEN cannot represent them. VCF-only output retains Beagle's `NaN` values.
+
+When replacing ordinary data files, fast-beagle writes the new files to a private directory beside the output prefix. Allow space for both generations. An error before publication leaves the old files in place. Once all data writers close, fast-beagle sets aside the old index, replaces the data files and installs the new index last. If a rename fails it attempts to restore the old files. A failed restoration reports the backup path. The log records the latest attempt, and a later log error leaves the published files in place. Files for disabled BGEN output stay untouched.
+
+Use a separate prefix for each concurrent run. Readers can see intermediate names during publication, and a process kill or power loss can interrupt it. Data written through symbolic links, hard links or devices still goes directly to the destination. Use a fresh prefix when you need to keep an earlier result under those conditions.
 
 Before writing, fast-beagle refuses any log, VCF, BGEN, sidecar or tabix destination that names an input file, including aliases through symbolic or hard links. It also refuses two outputs that resolve to the same regular file, even if a symlink initially has a missing target. Each file opened by `trace=` is checked against the inputs and the enabled output destinations before truncation.
 

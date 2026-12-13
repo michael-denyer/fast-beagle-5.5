@@ -31,7 +31,7 @@ graph LR
 
 `src/main/main.c` reads the parameters (`src/main/par.c`) and runs each window through these stages in turn. `src/blbutil/`, `src/beagleutil/` and `src/jcompat/` hold the utilities that every stage uses.
 
-The port reads both input files and splits them into overlapping windows along the genetic map. It phases every window in four parts: fixed phasing inputs, the initial PBWT phase, the stage-1 iterations and stage 2. It then imputes the reference markers the target lacks. It writes Beagle's VCF with DS, DR2, AF and optional AP1/AP2 and GP fields.
+The port reads both input files and splits them into overlapping windows along the genetic map. Each window builds the fixed inputs and takes a seed. When the target already supplies phased calls, the writer and imputation code read them with the previous overlap spliced in. Tracing still builds the initial phase for the comparison with Java. Other windows use the initial PBWT phase, stage-1 iterations and, if needed, stage 2. It then imputes the reference markers the target lacks. It writes Beagle's VCF with DS, DR2, AF and optional AP1/AP2 and GP fields.
 
 ## Threaded loops
 
@@ -46,11 +46,13 @@ The port threads the loops that dominate run time:
 - imputation per haplotype
 - the imputed writer, which builds records on worker threads and prints them in order
 
-`nthreads=` sets both the thread count and the partitions that Beagle's output depends on, so the output matches Beagle run with the same thread count. [tla/ParallelOrdered.tla](../tla/ParallelOrdered.tla) models the protocol of `parallel_ordered`, under the output record pipeline that both the phased and the imputed writer print through. [tla/BlockReader.tla](../tla/BlockReader.tla) and [tla/SlidingWindow.tla](../tla/SlidingWindow.tla) model the reference-reading pipeline and the read-ahead hand-over. [tla/FatalExit.tla](../tla/FatalExit.tla) models the fatal-error lifecycle of `util_exit` across threads, and [tla/BgenCleanup.tla](../tla/BgenCleanup.tla) the removal of partial BGEN output. Eleven more specs model the single-threaded state machines: the line, VCF and bref3 readers, the sequence-coding buffer, the window chain, the phasing schedule and HMM passes, the cluster types, the composite-haplotype tracker, the tabix index and the BGEN writer ([model check](testing.md#model-check-the-state-machines)).
+`nthreads=` sets both the thread count and the partitions that Beagle's output depends on, so the output matches Beagle run with the same thread count. [tla/ParallelOrdered.tla](../tla/ParallelOrdered.tla) models the protocol of `parallel_ordered`, under the output record pipeline that both the phased and the imputed writer print through. [tla/BlockReader.tla](../tla/BlockReader.tla) and [tla/SlidingWindow.tla](../tla/SlidingWindow.tla) model the reference-reading pipeline and the read-ahead hand-over. [tla/FatalExit.tla](../tla/FatalExit.tla) models the fatal-error lifecycle of `util_exit` across threads, and [tla/BgenCleanup.tla](../tla/BgenCleanup.tla) the removal of partial BGEN output. The single-threaded models cover [publication of replacement files](../tla/OutputPublish.tla), the line, VCF and bref3 readers, the sequence-coding buffer, the window chain, the phasing schedule and HMM passes, the cluster types, the composite-haplotype tracker, the tabix index and the BGEN writer ([model check](testing.md#model-check-the-state-machines)).
 
 A failed allocation calls `util_oom`, which ends the process even inside `util_try`. An input error inside `util_try` unwinds to its frame instead, so the code raises input errors outside its locks ([lock check](testing.md#lock-check)).
 
-The imputation writer splits a long cluster into work items of at most `PIECE_RECORDS` reference markers (500). `PIECE_RECORDS` is a tuning value that must not change the output ([piece size check](testing.md#piece-size-check)).
+Each phasing iteration copies the target haplotypes and borrows the fixed reference rows. PBWT searches release their sequence codes once they have found the neighbours. State construction continues to read the same haplotypes. For imputation, each target haplotype owns one block of retained states. Adjacent offsets delimit each cluster's read-only slice.
+
+The imputation writer splits a long cluster into work items of at most `PIECE_RECORDS` reference markers (500). The shared writer reserves at most two slots per active worker, capped at the number of items. Each slot fits the widest item in this run. `PIECE_RECORDS` is a tuning value that must not change the output ([piece size check](testing.md#piece-size-check)).
 
 ## Source layout
 
