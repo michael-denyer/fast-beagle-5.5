@@ -73,10 +73,6 @@ int seq_coder3_max_nseq(const seq_coder3 *c) {
     return c->max_nseq;
 }
 
-int seq_coder3_n_recs(const seq_coder3 *c) {
-    return c->n_recs;
-}
-
 /* The index in a sequence's pair list of the pair for allele a, or the list length. */
 static int find_allele(const int_list *list, int a) {
     int index = 0;
@@ -162,9 +158,9 @@ bool seq_coder3_add(seq_coder3 *c, ref_gt_rec *rec) {
     return true;
 }
 
-int seq_coder3_flush(seq_coder3 *c, ref_gt_rec **out) {
+void seq_coder3_flush(seq_coder3 *c) {
     int n = c->n_recs;
-    if (n == 0) return 0;
+    if (n == 0) return;
     int n_seq = c->n_seq_map;
     seq_group *group = seq_group_new(c->n_haps, n_seq);
     memcpy(group->hap_to_seq, c->hap_to_seq, (size_t)c->n_haps * sizeof *group->hap_to_seq);
@@ -180,15 +176,12 @@ int seq_coder3_flush(seq_coder3 *c, ref_gt_rec **out) {
             for (int k = 0; k < rec->hap_list_len[a]; ++k) seq_to_allele[c->hap_to_seq[rec->hap_lists[a][k]]] = (uint8_t)a;
         }
         ref_gt_rec_set_seq_coded(rec, group, seq_to_allele);
-        out[j] = rec;
     }
     seq_group_release(group);
     initialize(c);
-    return n;
 }
 
 void seq_coder3_free(seq_coder3 *c) {
-    for (int j = 0; j < c->n_recs; ++j) ref_gt_rec_release(c->recs[j]);
     free(c->recs);
     free(c->hap_to_seq);
     free(c->seq_to_cnt.v);

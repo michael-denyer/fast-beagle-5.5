@@ -15,7 +15,8 @@
 (* lost wakeup shows up as a liveness violation.                           *)
 (*                                                                         *)
 (* Batches are numbered 1 .. NBatches; Sentinel = NBatches + 1 is the      *)
-(* batch with n = 0. MayClose = FALSE checks the run with no close.        *)
+(* terminal batch with n = 0, carrying either EOF or a read failure.       *)
+(* A failed refill cannot be reported until that batch reaches the caller. *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -26,7 +27,8 @@ ASSUME Slots \in Nat \ {0} /\ NBatches \in Nat /\ MayClose \in BOOLEAN
 SlotIds == 1 .. Slots
 None == 0
 Sentinel == NBatches + 1
-Batches == 1 .. Sentinel
+ReadError == Sentinel + 1
+Batches == 1 .. ReadError
 
 VARIABLES
     freeS,       \* free_slots, a stack: the top is the last element
@@ -49,6 +51,7 @@ Range(s) == {s[i] : i \in DOMAIN s}
 Held == {rslot, pslot, cur} \ {None}
 InQueue == Range(freeS) \cup Range(readQ) \cup Range(fullQ)
 SeenEnd == taken = Sentinel
+Number(s) == IF content[s] = ReadError THEN Sentinel ELSE content[s]
 
 (* pthread_cond_broadcast(&changed): every waiter re-checks its condition. *)
 Wake(pc) == IF pc = "wait" THEN "check" ELSE pc
@@ -56,13 +59,13 @@ Wake(pc) == IF pc = "wait" THEN "check" ELSE pc
 TypeOK ==
     /\ freeS \in Seq(SlotIds) /\ readQ \in Seq(SlotIds) /\ fullQ \in Seq(SlotIds)
     /\ content \in [SlotIds -> {None} \cup Batches]
-    /\ nextBatch \in Batches
+    /\ nextBatch \in 1 .. Sentinel
     /\ stop \in BOOLEAN
     /\ rpc \in {"check", "wait", "fill", "done"}
     /\ rslot \in {None} \cup SlotIds
     /\ ppc \in {"check", "wait", "parse", "done"}
     /\ pslot \in {None} \cup SlotIds
-    /\ cpc \in {"idle", "wait", "check", "join", "finished"}
+    /\ cpc \in {"idle", "wait", "check", "failed", "join", "finished"}
     /\ cur \in {None} \cup SlotIds
     /\ taken \in 0 .. Sentinel
 
@@ -93,7 +96,8 @@ ReaderCheck ==
 (* read_lines, then read_batches: append to read, broadcast, return after the sentinel. *)
 ReaderPublish ==
     /\ rpc = "fill"
-    /\ content' = [content EXCEPT ![rslot] = nextBatch]
+    /\ \E b \in (IF nextBatch = Sentinel THEN {Sentinel, ReadError} ELSE {nextBatch}) :
+          content' = [content EXCEPT ![rslot] = b]
     /\ readQ' = Append(readQ, rslot)
     /\ nextBatch' = IF nextBatch = Sentinel THEN Sentinel ELSE nextBatch + 1
     /\ rpc' = IF nextBatch = Sentinel THEN "done" ELSE "check"
@@ -118,7 +122,7 @@ ParserCheck ==
 ParserPublish ==
     /\ ppc = "parse"
     /\ fullQ' = Append(fullQ, pslot)
-    /\ ppc' = IF content[pslot] = Sentinel THEN "done" ELSE "check"
+    /\ ppc' = IF Number(pslot) = Sentinel THEN "done" ELSE "check"
     /\ pslot' = None
     /\ rpc' = Wake(rpc)
     /\ cpc' = Wake(cpc)
@@ -134,7 +138,7 @@ TakeOrWait ==
       ELSE /\ cur' = Head(fullQ)
            /\ fullQ' = Tail(fullQ)
            /\ taken' = taken + 1
-           /\ cpc' = "idle"
+           /\ cpc' = IF content[Head(fullQ)] = ReadError THEN "failed" ELSE "idle"
 
 (* block_reader_next with cur exhausted: return cur to free and broadcast,
    then take or wait. After the sentinel the call returns without locking,
@@ -158,7 +162,7 @@ ConsumerCheck ==
 (* block_reader_close: set stop, broadcast, then join both threads. *)
 Close ==
     /\ MayClose
-    /\ cpc = "idle"
+    /\ cpc \in {"idle", "failed"}
     /\ stop' = TRUE
     /\ cpc' = "join"
     /\ rpc' = Wake(rpc)
@@ -188,7 +192,7 @@ SpuriousConsumer ==
    either joined them or saw the sentinel and never closes. *)
 AllDone ==
     /\ rpc = "done" /\ ppc = "done"
-    /\ cpc = "finished" \/ (cpc = "idle" /\ SeenEnd)
+    /\ cpc = "finished" \/ (cpc \in {"idle", "failed"} /\ SeenEnd)
 
 Finished == AllDone /\ UNCHANGED vars
 
@@ -222,14 +226,18 @@ ReaderSlotExclusive ==
    then read hold the batches after the last one taken, in order. *)
 Pipeline == fullQ \o (IF pslot = None THEN <<>> ELSE <<pslot>>) \o readQ
 InOrder ==
-    /\ \A i \in 1 .. Len(Pipeline) : content[Pipeline[i]] = taken + i
-    /\ cur # None => content[cur] = taken
+    /\ \A i \in 1 .. Len(Pipeline) : Number(Pipeline[i]) = taken + i
+    /\ cur # None => Number(cur) = taken
+
+FailureInOrder ==
+    /\ cpc = "failed" => SeenEnd /\ cur # None /\ content[cur] = ReadError
+    /\ (cpc = "idle" /\ SeenEnd) => content[cur] = Sentinel
 
 (* Once close is called, both threads return and the join completes. *)
 CloseTerminates == [](cpc = "join" => <>(cpc = "finished"))
 
 (* The consumer's wait in block_reader_next always ends. *)
-WaitEnds == [](cpc = "wait" => <>(cpc = "idle"))
+WaitEnds == [](cpc = "wait" => <>(cpc \in {"idle", "failed"}))
 
 (* Every run ends with the sentinel seen or the reader closed. *)
 Progress == <>(SeenEnd \/ cpc = "finished")

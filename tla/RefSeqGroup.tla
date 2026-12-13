@@ -5,10 +5,9 @@
 (* seq_coder3_add and seq_coder3_flush of src/bref/seq_coder3.c. fill      *)
 (* takes records from block_reader_next, which returns NULL after the last *)
 (* and on every later call. A record that passes the marker filter goes to *)
-(* low_freq, or to the coder with a NULL placeholder in low_freq. A new    *)
-(* chromosome, a full coder (add returns false, then the add is retried    *)
-(* once), and the end of the input flush the coder: its records fill the   *)
-(* placeholders in order and low_freq moves to ready.                      *)
+(* the ordered buffer. The coder borrows its coded subset and finalizes    *)
+(* those records in place. Flush swaps the buffer with the exhausted ready *)
+(* batch on a chromosome boundary, capacity retry or end of input.         *)
 (*                                                                         *)
 (* A record is a function from the H haplotypes to alleles, written with   *)
 (* the alleles numbered in order of first appearance; the coder depends    *)
@@ -51,14 +50,13 @@ Fresh == [h \in Haps |-> 1]
 Item(id, g) == [k |-> "rec", id |-> id, grp |-> g]
 End == [k |-> "end", id |-> 0, grp |-> {}]
 None == [k |-> "none", id |-> 0, grp |-> {}]
-Garbage == [k |-> "garbage", id |-> 0, grp |-> {}]
 
 VARIABLES
     Recs,      \* the records block_reader_next returns, in file order
     i,         \* the record block_reader_next returns next; N + 1 for NULL
     cur,       \* the record fill is placing
     lastChrom, \* it->last_chrom; 0 for -1, none yet
-    lowFreq,   \* it->low_freq: record numbers, 0 for a NULL placeholder
+    buffered,  \* it->pending owns all records in input order
     group,     \* the coder's records, c->recs
     hapSeq,    \* c->hap_to_seq, each sequence named by its smallest haplotype
     nseq,      \* c->n_seq_map
@@ -68,7 +66,7 @@ VARIABLES
     out,       \* what ref_it_next returned, in order
     expected   \* Expected for these records, fixed by Init
 
-vars == <<Recs, i, cur, lastChrom, lowFreq, group, hapSeq, nseq, ready, pending, pc, out, expected>>
+vars == <<Recs, i, cur, lastChrom, buffered, group, hapSeq, nseq, ready, pending, pc, out, expected>>
 
 (* The number of distinct allele strings the haplotypes carry over the
    records of g. *)
@@ -121,26 +119,21 @@ Refine(v) ==
         /\ hapSeq[g] = hapSeq[h] /\ v[g] = v[h]
         /\ \A f \in Haps : (hapSeq[f] = hapSeq[h] /\ v[f] = v[h]) => g <= f]
 
-(* seq_coder3_add succeeds for record cur and appends its placeholder. A
+(* seq_coder3_add succeeds for record cur and borrows it. A
    false return restores n_seq_map to seq_to_cnt.n, one per sequence. *)
 AddOk == NewNSeq(Recs[cur]) <= MaxNSeq
 Add ==
     /\ group' = Append(group, cur)
     /\ hapSeq' = Refine(Recs[cur].v)
     /\ nseq' = NewNSeq(Recs[cur])
-    /\ lowFreq' = Append(lowFreq, 0)
+    /\ buffered' = Append(buffered, cur)
 
-(* flush_compressed: seq_coder3_flush hands out the coder's records, and
-   initializes the coder unless it held none; low_freq moves to ready with
-   the k-th placeholder replaced by the k-th coded record. *)
-Flushed(lf, g) ==
-    [p \in 1..Len(lf) |->
-        IF lf[p] # 0 THEN Item(lf[p], {})
-        ELSE LET k == Cardinality({q \in 1..p : lf[q] = 0})
-             IN  IF k <= Len(g) THEN Item(g[k], Range(g)) ELSE Garbage]
+(* Convert borrowed records in place and swap the drained and pending batches. *)
 Flush ==
-    /\ ready' = ready \o Flushed(lowFreq, group)
-    /\ lowFreq' = <<>>
+    /\ ready = <<>>
+    /\ ready' = [p \in 1..Len(buffered) |->
+         Item(buffered[p], IF buffered[p] \in Range(group) THEN Range(group) ELSE {})]
+    /\ buffered' = <<>>
     /\ group' = <<>>
     /\ hapSeq' = IF group = <<>> THEN hapSeq ELSE Fresh
     /\ nseq' = IF group = <<>> THEN nseq ELSE 1
@@ -150,7 +143,7 @@ TypeOK ==
     /\ i \in 1..(N + 1)
     /\ cur \in 0..N
     /\ lastChrom \in 0..C
-    /\ lowFreq \in Seq(0..N)
+    /\ buffered \in Seq(1..N)
     /\ group \in Seq(1..N)
     /\ hapSeq \in [Haps -> Haps]
     /\ nseq \in Nat
@@ -161,7 +154,7 @@ Init ==
     /\ i = 1
     /\ cur = 0
     /\ lastChrom = 0
-    /\ lowFreq = <<>>
+    /\ buffered = <<>>
     /\ group = <<>>
     /\ hapSeq = Fresh
     /\ nseq = 1
@@ -182,9 +175,9 @@ Read ==
               /\ UNCHANGED <<i, cur>>
        ELSE IF Recs[i].kind = "excl"
          THEN /\ i' = i + 1
-              /\ UNCHANGED <<cur, lowFreq, group, hapSeq, nseq, ready, pc>>
+              /\ UNCHANGED <<cur, buffered, group, hapSeq, nseq, ready, pc>>
        ELSE /\ i' = i + 1 /\ cur' = i /\ pc' = "chrom"
-            /\ UNCHANGED <<lowFreq, group, hapSeq, nseq, ready>>
+            /\ UNCHANGED <<buffered, group, hapSeq, nseq, ready>>
     /\ UNCHANGED <<Recs, lastChrom, pending, out, expected>>
 
 (* A record on a new chromosome flushes the coder. *)
@@ -192,17 +185,16 @@ Chrom ==
     /\ pc = "chrom"
     /\ IF lastChrom # 0 /\ Recs[cur].chrom # lastChrom
          THEN Flush
-         ELSE UNCHANGED <<lowFreq, group, hapSeq, nseq, ready>>
+         ELSE UNCHANGED <<buffered, group, hapSeq, nseq, ready>>
     /\ lastChrom' = Recs[cur].chrom
     /\ pc' = "code"
     /\ UNCHANGED <<Recs, i, cur, pending, out, expected>>
 
-(* apply_seq_coding false: the record goes to low_freq. True: it goes to
-   the coder, and a full coder is flushed before the retry. *)
+(* All records enter the buffer. Flush before retrying a full coder. *)
 Code ==
     /\ pc = "code"
     /\ IF Recs[cur].kind = "low"
-         THEN /\ lowFreq' = Append(lowFreq, cur) /\ pc' = "fill"
+         THEN /\ buffered' = Append(buffered, cur) /\ pc' = "fill"
               /\ UNCHANGED <<group, hapSeq, nseq, ready>>
        ELSE IF AddOk
          THEN /\ Add /\ pc' = "fill"
@@ -217,7 +209,7 @@ Retry ==
     /\ IF AddOk
          THEN /\ Add /\ pc' = "fill"
          ELSE /\ pc' = "assert"
-              /\ UNCHANGED <<lowFreq, group, hapSeq, nseq>>
+              /\ UNCHANGED <<buffered, group, hapSeq, nseq>>
     /\ UNCHANGED <<Recs, i, cur, lastChrom, ready, pending, out, expected>>
 
 (* fill returns, and ref_it_next returns the record it took. *)
@@ -226,7 +218,7 @@ Return ==
     /\ pc' = "idle"
     /\ out' = IF pending = None THEN out ELSE Append(out, pending)
     /\ pending' = None
-    /\ UNCHANGED <<Recs, i, cur, lastChrom, lowFreq, group, hapSeq, nseq, ready, expected>>
+    /\ UNCHANGED <<Recs, i, cur, lastChrom, buffered, group, hapSeq, nseq, ready, expected>>
 
 (* ref_it_next: NULL when ready is empty, else its first record, calling
    fill when that empties ready. *)
@@ -240,7 +232,7 @@ Take ==
               /\ UNCHANGED out
        ELSE /\ out' = Append(out, Head(ready)) /\ ready' = Tail(ready)
             /\ UNCHANGED <<pending, pc>>
-    /\ UNCHANGED <<Recs, i, cur, lastChrom, lowFreq, group, hapSeq, nseq, expected>>
+    /\ UNCHANGED <<Recs, i, cur, lastChrom, buffered, group, hapSeq, nseq, expected>>
 
 Stop == Done /\ pc = "idle" /\ UNCHANGED vars
 
@@ -255,8 +247,10 @@ OutPrefix ==
     /\ Len(out) <= Len(expected)
     /\ \A j \in 1..Len(out) : out[j] = expected[j]
 
-(* Each placeholder in low_freq has one coded record in the coder. *)
-PlaceholdersFilled == Cardinality({p \in 1..Len(lowFreq) : lowFreq[p] = 0}) = Len(group)
+(* The coder borrows exactly the coded subsequence of the ordered buffer. *)
+BorrowedSubset ==
+    /\ group = SelectSeq(buffered, LAMBDA r : Recs[r].kind = "coded")
+    /\ Cardinality(Range(buffered)) = Len(buffered)
 
 (* n_seq_map counts the distinct allele strings of the coder's records,
    one per sequence a haplotype carries, and stays within max_nseq. *)

@@ -236,16 +236,13 @@ static int overlap_start(const sliding_window *sw, const marker *const *m, int n
 
 /* Window.chromIndex is the chromosome of the first target marker, which can be
  * an overlap marker from the previous chromosome. */
-static window *make_window(int index, bool last, gt_rec **targ, int n_targ, ref_gt_rec **ref, int n_ref) {
+/* Takes both pointer arrays and the references in them. */
+static window *take_window(int index, bool last, gt_rec **targ, int n_targ, ref_gt_rec **ref, int n_ref) {
     window *w = util_malloc(sizeof *w);
     *w = (window){.index = index, .last_window = last, .chrom_index = targ[0]->marker.chrom_index,
             .n_targ = n_targ, .n_ref = n_ref};
-    w->targ = util_malloc((size_t)(n_targ > 0 ? n_targ : 1) * sizeof *w->targ);
-    for (int j = 0; j < n_targ; ++j) w->targ[j] = gt_rec_retain(targ[j]);
-    if (n_ref > 0) {
-        w->ref = util_malloc((size_t)n_ref * sizeof *w->ref);
-        for (int j = 0; j < n_ref; ++j) w->ref[j] = ref_gt_rec_retain(ref[j]);
-    }
+    w->targ = targ;
+    w->ref = ref;
     return w;
 }
 
@@ -298,12 +295,10 @@ static window *next_targ_window(sliding_window *sw) {
             : overlap_start(sw, m, recs.n, genetic_map_gen_pos(sw->gen_map, m[recs.n - 1]->chrom_index, m[recs.n - 1]->pos));
     free(m);
     check_advances(sw, n_read_before, ov_start, last, chrom, end_pos);
-    window *w = make_window(++sw->window_index, last, recs.v, recs.n, NULL, 0);
+    window *w = take_window(++sw->window_index, last, recs.v, recs.n, NULL, 0);
     marker_indices_init_targ(&w->indices, overlap_end, ov_start, recs.n);
     if (trace_on()) trace_window(w, end_cm, end_pos);
     for (int j = ov_start; j < recs.n; ++j) targ_add(&sw->targ_overlap, gt_rec_retain(recs.v[j]));
-    for (int j = 0; j < recs.n; ++j) gt_rec_release(recs.v[j]);
-    free(recs.v);
     sw->done = last;
     return w;
 }
@@ -378,7 +373,7 @@ static window *next_ref_window(sliding_window *sw) {
             : overlap_start(sw, rm, ref.n, genetic_map_gen_pos(sw->gen_map, rm[ref.n - 1]->chrom_index, end_pos - 1));
     free(rm);
     check_advances(sw, n_read_before, ov_start, last, chrom, end_pos);
-    window *w = make_window(++sw->window_index, last, targ.v, targ.n, ref.v, ref.n);
+    window *w = take_window(++sw->window_index, last, targ.v, targ.n, ref.v, ref.n);
     marker_indices_init(&w->indices, ref.in_targ, ref.n, ref_overlap_end, ov_start);
     if (trace_on()) trace_window(w, end_cm, end_pos);
 
@@ -386,10 +381,6 @@ static window *next_ref_window(sliding_window *sw) {
     int targ_ov_start = w->indices.targ_overlap_start;
     for (int j = targ_ov_start; j < targ.n; ++j) targ_add(&sw->targ_overlap, gt_rec_retain(targ.v[j]));
     for (int j = ov_start; j < ref.n; ++j) ref_add(&sw->ref_overlap, ref_gt_rec_retain(ref.v[j]), ref.in_targ[j]);
-    for (int j = 0; j < targ.n; ++j) gt_rec_release(targ.v[j]);
-    for (int j = 0; j < ref.n; ++j) ref_gt_rec_release(ref.v[j]);
-    free(targ.v);
-    free(ref.v);
     free(ref.in_targ);
     sw->done = last;
     return w;

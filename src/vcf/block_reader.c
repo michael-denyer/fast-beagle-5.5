@@ -29,7 +29,8 @@ typedef struct {
     kstring_t lines[BLOCK_READER_BATCH];
     ref_gt_rec *recs[BLOCK_READER_BATCH];
     char *errors[BLOCK_READER_BATCH];   /* each line's parse error, or NULL */
-    int n;   /* 0 marks the end of the file, as BlockLineReader.SENTINAL does */
+    int n;              /* zero is terminal, either EOF or a failed read */
+    char *read_error;
 } batch;
 
 struct block_reader {
@@ -110,6 +111,16 @@ static void read_lines(block_reader *r, batch *b) {
     b->n = n;
 }
 
+typedef struct {
+    block_reader *reader;
+    batch *slot;
+} read_job;
+
+static void fill_batch(void *arg) {
+    const read_job *job = arg;
+    read_lines(job->reader, job->slot);
+}
+
 /* VcfIt.fillEmissionBuffer: parses a batch's lines in parallel. */
 static void parse_batch(block_reader *r, batch *b) {
     parse_ctx ctx = {r->header, b, 0};
@@ -131,12 +142,16 @@ static void *read_batches(void *arg) {
         }
         batch *b = r->free_slots[--r->n_free];
         pthread_mutex_unlock(&r->mutex);
-        read_lines(r, b);
+        /* A failed refill (including its lookahead) terminates this block
+         * before parsing. Only the consumer can report that failure. */
+        b->n = 0;
+        b->read_error = util_try(fill_batch, &(read_job){r, b});
+        bool at_end = b->n == 0;
         pthread_mutex_lock(&r->mutex);
         r->read[(r->read_head + r->n_read++) % BLOCK_READER_SLOTS] = b;
         pthread_cond_broadcast(&r->changed);
         pthread_mutex_unlock(&r->mutex);
-        if (b->n == 0) return NULL;
+        if (at_end) return NULL;
     }
 }
 
@@ -194,6 +209,7 @@ ref_gt_rec *block_reader_next(block_reader *r) {
         --r->n_full;
         pthread_mutex_unlock(&r->mutex);
         r->cur_next = 0;
+        if (r->cur->read_error != NULL) util_exit("%s", r->cur->read_error);
         if (r->cur->n == 0) return NULL;
         /* RefIt parses a block of lines when it needs them. The block's first
          * bad line is reported when the block is taken, whenever it was parsed. */
@@ -219,6 +235,7 @@ void block_reader_close(block_reader *r) {
         for (int j = 0; j < b->n; ++j) ref_gt_rec_release(b->recs[j]);
     }
     for (int k = 0; k < BLOCK_READER_SLOTS; ++k) {
+        free(r->slots[k].read_error);
         for (int j = 0; j < BLOCK_READER_BATCH; ++j) {
             free(r->slots[k].lines[j].s);
             free(r->slots[k].errors[j]);

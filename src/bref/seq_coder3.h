@@ -25,14 +25,10 @@ typedef struct seq_coder3 seq_coder3;
 int seq_coder3_default_max_nseq(int n_samples);
 seq_coder3 *seq_coder3_new(int n_samples, int max_nseq);
 int seq_coder3_max_nseq(const seq_coder3 *c);
-/* SeqCoder3.add: takes ownership of rec and returns true if the group can hold
- * it; on false the coder is unchanged and the caller keeps rec. */
+/* On success borrow rec until flush or destruction. On failure the caller can retry. */
 bool seq_coder3_add(seq_coder3 *c, ref_gt_rec *rec);
-/* SeqCoder3.getCompressedList: converts the added records, in order, to
- * sequence-coded records sharing one group, and empties the coder. Returns the
- * number of records written to out, which must have room for all of them. */
-int seq_coder3_flush(seq_coder3 *c, ref_gt_rec **out);
-int seq_coder3_n_recs(const seq_coder3 *c);
+/* Converts borrowed records in place and resets the coder. */
+void seq_coder3_flush(seq_coder3 *c);
 void seq_coder3_free(seq_coder3 *c);
 
 #endif

@@ -9,9 +9,9 @@
  */
 #include "vcf/ref_it.h"
 
+#include <assert.h>
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "blbutil/line_reader.h"
 #include "blbutil/trace.h"
@@ -23,29 +23,18 @@
 #include "vcf/ref_gt_rec.h"
 #include "vcf/vcf_header.h"
 
-/* A FIFO of owned record pointers; NULL entries are placeholders. */
+/* A batch is filled in order, then read in order. No mutation after publication. */
 typedef struct {
     ref_gt_rec **v;
-    int head, n, cap;
-} rec_queue;
+    int n, cap;
+} rec_batch;
 
-static void queue_push(rec_queue *q, ref_gt_rec *rec) {
-    if (q->head + q->n == q->cap) {
-        if (q->head > 0) {
-            memmove(q->v, q->v + q->head, (size_t)q->n * sizeof *q->v);
-            q->head = 0;
-        }
-        if (q->n == q->cap) {
-            q->cap = q->cap == 0 ? 64 : 2 * q->cap;
-            q->v = util_realloc(q->v, (size_t)q->cap * sizeof *q->v);
-        }
+static void append(rec_batch *q, ref_gt_rec *rec) {
+    if (q->n == q->cap) {
+        q->cap = q->cap == 0 ? 64 : 2 * q->cap;
+        q->v = util_realloc(q->v, (size_t)q->cap * sizeof *q->v);
     }
-    q->v[q->head + q->n++] = rec;
-}
-
-static ref_gt_rec *queue_pop(rec_queue *q) {
-    --q->n;
-    return q->v[q->head++];
+    q->v[q->n++] = rec;
 }
 
 typedef struct {
@@ -57,22 +46,17 @@ typedef struct {
     int max_seq_coded_alleles;
     int max_seq_coding_major_cnt;
     int last_chrom;
-    rec_queue low_freq;   /* records in file order, NULL where SeqCoder3 holds one */
-    rec_queue ready;      /* records that next() can return */
+    rec_batch pending, ready;
+    int next;
 } ref_it;
 
-/* RefIt.flushCompressedRecords: fill the placeholders with the group's
- * sequence-coded records and release everything buffered, in order. */
 static void flush_compressed(ref_it *it) {
-    ref_gt_rec **coded = util_malloc((size_t)(seq_coder3_n_recs(it->coder) + 1) * sizeof *coded);
-    seq_coder3_flush(it->coder, coded);
-    int index = 0;
-    while (it->low_freq.n > 0) {
-        ref_gt_rec *rec = queue_pop(&it->low_freq);
-        queue_push(&it->ready, rec == NULL ? coded[index++] : rec);
-    }
-    it->low_freq.head = 0;
-    free(coded);
+    assert(it->next == it->ready.n);
+    seq_coder3_flush(it->coder);
+    rec_batch empty = it->ready;
+    it->ready = it->pending;
+    it->pending = empty;
+    it->pending.n = it->next = 0;
 }
 
 /* RefIt.applySeqCoding */
@@ -88,7 +72,7 @@ static bool apply_seq_coding(const ref_it *it, const ref_gt_rec *rec) {
 
 /* RefIt.fillRecBuffer */
 static void fill(ref_it *it) {
-    while (it->ready.n == 0) {
+    while (it->next == it->ready.n) {
         ref_gt_rec *rec = block_reader_next(it->blocks);
         if (rec == NULL) {
             flush_compressed(it);
@@ -104,15 +88,11 @@ static void fill(ref_it *it) {
             flush_compressed(it);
             it->last_chrom = chrom;
         }
-        if (!apply_seq_coding(it, rec)) {
-            queue_push(&it->low_freq, rec);
-        } else {
-            if (!seq_coder3_add(it->coder, rec)) {
-                flush_compressed(it);
-                if (!seq_coder3_add(it->coder, rec)) util_exit("java.lang.AssertionError: SeqCoder3.add");
-            }
-            queue_push(&it->low_freq, NULL);
+        if (apply_seq_coding(it, rec) && !seq_coder3_add(it->coder, rec)) {
+            flush_compressed(it);
+            if (!seq_coder3_add(it->coder, rec)) util_exit("java.lang.AssertionError: SeqCoder3.add");
         }
+        append(&it->pending, rec);
     }
 }
 
@@ -150,21 +130,21 @@ static const samples *ref_it_samples(const void *self) {
 /* RefIt.next */
 static void *ref_it_next(void *self) {
     ref_it *it = self;
-    if (it->ready.n == 0) return NULL;
-    ref_gt_rec *rec = queue_pop(&it->ready);
+    if (it->next == it->ready.n) return NULL;
+    ref_gt_rec *rec = it->ready.v[it->next++];
     if (trace_on()) ref_gt_rec_trace(rec);
-    if (it->ready.n == 0) fill(it);
+    if (it->next == it->ready.n) fill(it);
     return rec;
 }
 
 static void ref_it_close(void *self) {
     ref_it *it = self;
     block_reader_close(it->blocks);
-    while (it->ready.n > 0) ref_gt_rec_release(queue_pop(&it->ready));
-    while (it->low_freq.n > 0) ref_gt_rec_release(queue_pop(&it->low_freq));
-    free(it->ready.v);
-    free(it->low_freq.v);
     seq_coder3_free(it->coder);
+    for (int j = it->next; j < it->ready.n; ++j) ref_gt_rec_release(it->ready.v[j]);
+    for (int j = 0; j < it->pending.n; ++j) ref_gt_rec_release(it->pending.v[j]);
+    free(it->ready.v);
+    free(it->pending.v);
     vcf_header_free(&it->header);
     line_reader_close(it->reader);
     free(it);

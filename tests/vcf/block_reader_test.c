@@ -5,9 +5,13 @@
 #include <stdio.h>
 
 static int consume_on_unlock(pthread_mutex_t *mutex);
+#include "blbutil/line_reader.h"
+static bool read_test_line(line_reader *source, kstring_t *out);
+#define line_reader_next_raw read_test_line
 #define pthread_mutex_unlock consume_on_unlock
 #include "vcf/block_reader.c"
 #undef pthread_mutex_unlock
+#undef line_reader_next_raw
 
 static block_reader *reader;
 static bool recycled;
@@ -29,10 +33,39 @@ static int consume_on_unlock(pthread_mutex_t *mutex) {
     return result;
 }
 
+static const char *line = "20\t1000\t.\tA\tC\t.\tPASS\t.\tGT\t0|1";
+static int remaining;
+
+static bool read_test_line(line_reader *source, kstring_t *out) {
+    (void)source;
+    if (remaining-- == 0) util_exit("injected reference read failure");
+    kputs(line, out);
+    return true;
+}
+
+static void take(void *arg) {
+    ref_gt_rec *rec = block_reader_next(arg);
+    assert(rec != NULL && rec->marker.pos == 1000);
+    ref_gt_rec_release(rec);
+}
+
+static void check_read_failure(const vcf_header *h, int complete, bool early_close) {
+    kstring_t first = {0, 0, NULL};
+    kputs(line, &first);
+    remaining = complete * BLOCK_READER_BATCH + 2;
+    block_reader *r = block_reader_open(NULL, first, h, 2);
+    for (int j = 0; j < complete * BLOCK_READER_BATCH; ++j) take(r);
+    if (!early_close) {
+        char *error = util_try(take, r);
+        assert(error && strcmp(error, "injected reference read failure") == 0);
+        free(error);
+    }
+    block_reader_close(r);
+}
+
 int main(void) {
     char header[] = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tR1";
     char *headers[] = {header};
-    const char *line = "20\t1000\t.\tA\tC\t.\tPASS\t.\tGT\t0|1";
     vcf_header h;
     vcf_header_init(&h, "memory", headers, 1, line, strlen(line), NULL);
     reader = util_malloc(sizeof *reader);
@@ -59,6 +92,12 @@ int main(void) {
     pthread_cond_destroy(&reader->changed);
     free(b->lines[0].s);
     free(reader);
+    reader = NULL;
+    check_read_failure(&h, 0, false);
+    check_read_failure(&h, 1, false);
+    check_read_failure(&h, BLOCK_READER_SLOTS + 1, false);
+    check_read_failure(&h, 1, true);
+    puts("PASS failed reads follow complete reference batches and allow early close");
     vcf_header_free(&h);
     puts("PASS parser publishes EOF after its previous batch is recycled");
     return 0;
