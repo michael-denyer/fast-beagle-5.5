@@ -335,6 +335,52 @@ class OutputFailures(unittest.TestCase):
             self.assertFalse(list(root.glob("result.tmp.*")))
             self.assertEqual({p: p.read_bytes() for p in previous}, previous)
 
+    def test_second_interrupt_waits_for_cleanup(self):
+        if sys.platform != "darwin":
+            self.skipTest("slows unlink with a macOS interposer")
+        slow_unlink = (
+            "#include <string.h>\n#include <unistd.h>\n"
+            'static int slow(const char *p) { if (strstr(p, "/new.")) usleep(500000); return unlink(p); }\n'
+            "__attribute__((used)) static struct { const void *r, *o; } interpose[]\n"
+            '    __attribute__((section("__DATA,__interpose"))) = {{(const void *)slow, (const void *)unlink}};\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "result"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "bgen": "phased"})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            dylib = root / "slow_unlink.dylib"
+            subprocess.run(["cc", "-dynamiclib", "-o", dylib, "-x", "c", "-"], input=slow_unlink, text=True, check=True)
+            fifo = root / "target.vcf"
+            os.mkfifo(fifo)
+            proc = subprocess.Popen(
+                [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}", "bgen=phased"],
+                env={**os.environ, "DYLD_INSERT_LIBRARIES": str(dylib)},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                with open(fifo, "w") as feed:
+                    header = "".join(VCF.splitlines(keepends=True)[:2])
+                    record = "1\t{}\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|0\t0|0\n"
+                    feed.write(header + "".join(record.format(100 + 100000 * j) for j in range(5000)))
+                    feed.flush()
+                    deadline = time.monotonic() + 20
+                    while not list(root.glob("result.tmp.*/new.vcf.gz")):
+                        self.assertIsNone(proc.poll(), "exited before writing the staged VCF")
+                        self.assertLess(time.monotonic(), deadline, "staged VCF never appeared")
+                        time.sleep(0.05)
+                    # The first handler blocks these on its thread, so the second
+                    # lands on another thread while the first is removing files.
+                    proc.send_signal(signal.SIGTERM)
+                    time.sleep(0.2)
+                    proc.send_signal(signal.SIGTERM)
+                    self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+            finally:
+                proc.kill()
+                proc.wait()
+            self.assertFalse(list(root.glob("result.tmp.*")))
+
     def test_late_sample_open_failure_preserves_previous_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "result"
