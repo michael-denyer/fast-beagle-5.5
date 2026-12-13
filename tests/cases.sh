@@ -7,26 +7,23 @@ SHA=$(command -v sha256sum || echo "shasum -a 256")
 # Preparation errors must stop even callers that deliberately run without -e.
 "$ROOT/tests/fetch-fixtures.sh" --ensure >&2 || { echo "FAIL fixtures: tests/fetch-fixtures.sh --ensure" >&2; exit 1; }
 
-# The case rows (name expect tags args) of the named tables, default the
-# oracle's. expect is the recorded hash or exit=<status>.
-cases() {  # [table...]
-  awk '!/^#/ && NF' "${@:-$ROOT/tests/oracle-cases.txt}"
-}
-
-# True when CASES is unset or names the case.
-selected() {  # name
-  [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]
-}
-
-# Fails when CASES names a case the tables lack, so that a mistyped filter
-# cannot select nothing and pass.
-check_selection() {  # table...
-  local known name bad=0
-  known=" $(cases "$@" | awk '{printf "%s ", $1}')"
-  for name in ${CASES:-}; do
-    [[ "$known" == *" $name "* ]] || { echo "FAIL $name is not a case in $*"; bad=1; }
-  done
-  return $bad
+# Read the tables once. Validate and select the same whitespace-separated
+# names in table order. Callers check the result before running any case.
+case_plan() {  # [table...]
+  CASES="${CASES:-}" awk '
+    BEGIN {
+      names = ENVIRON["CASES"]
+      n = split(names, list, /[[:space:]]+/)
+      for (i = 1; i <= n; ++i) if (list[i] != "") wanted[list[i]] = 1
+    }
+    !/^#/ && NF && (names == "" || $1 in wanted) { print; seen[$1] = 1; ++rows }
+    END {
+      for (name in wanted) if (!(name in seen)) {
+        print "FAIL " name " is not a case in the selected tables" > "/dev/stderr"; bad = 1
+      }
+      if (!rows) { print "FAIL empty case plan" > "/dev/stderr"; bad = 1 }
+      if (bad) exit 1
+    }' "${@:-$ROOT/tests/oracle-cases.txt}"
 }
 
 has_tag() {  # tags tag
@@ -47,9 +44,11 @@ want_hash() {  # hashes nthreads
   fi
 }
 
-vcf_hash() {  # vcf.gz
+vcf_hash() (  # vcf.gz
+  # Sanitizer workers start a new Bash without inherited shell options.
+  set -o pipefail
   gzip -dc "$1" | grep -v '^##source\|^##filedate' | $SHA | cut -c1-16
-}
+)
 
 # Runs command with the case's arguments (@ as the data directory), then out,
 # seed and nthreads, writing its standard output and error to <out>.run.log,
@@ -64,15 +63,20 @@ case_run() {  # args out nthreads command...
 # a hash must exit 0 and write the VCF with the hash for nthreads. Sets VERDICT
 # to the exit status and hash, followed on failure by what was wanted.
 case_verdict() {  # expect args out nthreads command...
-  local expect=$1 out=$3 t=$4 rc want; shift
+  local expect=$1 out=$3 t=$4 rc want actual expected; shift
   case_run "$@"
   rc=$?
   if [[ "$expect" == exit=* ]]; then
     VERDICT="exit=$rc"
     want=$expect
   else
-    VERDICT="exit=$rc $(vcf_hash "$out.vcf.gz")"
-    want="exit=0 $(want_hash "$expect" "$t")"
+    [ "$rc" -eq 0 ] || { VERDICT="exit=$rc, want exit=0"; return 1; }
+    if ! expected=$(want_hash "$expect" "$t") || ! [[ "$expected" =~ ^[0-9a-f]{16}$ ]]; then
+      VERDICT="missing or invalid hash for nthreads=$t"; return 1
+    fi
+    actual=$(vcf_hash "$out.vcf.gz") || { VERDICT="cannot decode or hash $out.vcf.gz"; return 1; }
+    VERDICT="exit=0 $actual"
+    want="exit=0 $expected"
   fi
   [ "$VERDICT" = "$want" ] || { VERDICT="$VERDICT, want $want"; return 1; }
 }

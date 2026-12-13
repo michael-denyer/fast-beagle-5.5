@@ -122,13 +122,13 @@ jobs:
         run: brew list htslib > /dev/null 2>&1 || brew install htslib
       # The plink2 build tests/check-bgen.sh pins (see docs/testing.md).
       - name: Install plink2 (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.group == 'bgen' && needs.plan.outputs.tier == 'full'
         run: |
           curl -fSL -o plink2.zip https://s3.amazonaws.com/plink2-assets/alpha7/plink2_linux_x86_64_20260919.zip
           echo "7ded2a083cf6863e997099d1adf5e4b86ad6b5112d2934e2b020cfd77f9bdaeb  plink2.zip" | sha256sum -c -
           unzip -o plink2.zip plink2 -d "$RUNNER_TEMP/plink2"
       - name: Install plink2 (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.group == 'bgen' && needs.plan.outputs.tier == 'full'
         run: |
           curl -fSL -o plink2.zip https://s3.amazonaws.com/plink2-assets/alpha7/plink2_mac_arm64_20260919.zip
           echo "04be4b865ad4b79a61b61ba2eb7468b4dbf62674dc5f7c94484fe0e5471539e4  plink2.zip" | shasum -a 256 -c -

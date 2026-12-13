@@ -29,7 +29,7 @@ echo "PASS ThreadSanitizer build"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
 fail=0
 if python3 "$ROOT/tests/check_bgen_files.py" "$TSAN/build/output/bgen_files_fixture"; then
   echo "PASS ThreadSanitizer BGEN partial-file cleanup"
@@ -45,7 +45,6 @@ else
   echo "FAIL ThreadSanitizer output refusals and read-ahead failures"; fail=1
 fi
 while read -r name expect _ args; do
-  selected "$name" || continue
   for traced in no yes; do
     [ $traced = yes ] && ! thread_dependent "$expect" && continue
     out="$OUT/$name.tsan.$traced"
@@ -61,5 +60,5 @@ while read -r name expect _ args; do
       echo "FAIL $name nthreads=18 traced=$traced tsan $VERDICT"; tail -5 "$out.run.log"; fail=1
     fi
   done
-done < <(cases)
+done <<< "$plan"
 exit $fail

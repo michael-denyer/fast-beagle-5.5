@@ -36,14 +36,13 @@ mask() {  # log
     "$1"
 }
 
-check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
 if [ -n "${RECORD:-}" ]; then
   [ -z "${CASES:-}" ] || { echo "FAIL RECORD=1 needs every case"; exit 1; }
   mkdir "$OUT/logs" || exit 1
 fi
 fail=0
 while read -r name expect _ args; do
-  selected "$name" || continue
   out="$OUT/$name"
   if ! case_verdict "$expect" "$args" "$out" 2 "${BEAGLE[@]}"; then
     echo "FAIL $name: $VERDICT"; tail -3 "$out.run.log"; fail=1
@@ -63,7 +62,7 @@ while read -r name expect _ args; do
   else
     echo "PASS $name $(wc -l < "$out.log" | tr -d ' ') lines"
   fi
-done < <(cases)
+done <<< "$plan"
 
 # bad-alleles makes every parse worker fail at once.
 check_bad_ref() {  # label ref

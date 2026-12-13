@@ -48,7 +48,9 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from enum import Enum, auto
 from pathlib import Path
+from typing import NamedTuple
 
 from hypothesis import HealthCheck, given, reproduce_failure, settings
 from hypothesis import strategies as st
@@ -265,32 +267,48 @@ JAVA_ERROR = re.compile(r"^.*(?:\bERROR\b|Exception).*$", re.MULTILINE)
 JAVA_REFUSAL = re.compile(r"^.*(?:\bERROR\b|^Error: |Exception).*$", re.MULTILINE)
 
 
-def run(cmd, out):
-    """Exit code (None on timeout), VCF hash and the output."""
+class Stop(Enum):
+    TIMEOUT = auto()
+
+
+class RepeatedWindow(NamedTuple):
+    bounds: str
+
+
+class Result(NamedTuple):
+    status: int | Stop | RepeatedWindow
+    digest: str | None
+    log: str
+
+
+def run(cmd, out, *, java=False, timeout=TIMEOUT):
+    """Keep the reason for stopping a process separate from its exit code."""
     log = Path(f"{out}.run.log")
     with open(log, "w") as f:
         proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT)
         start = time.monotonic()
         while proc.poll() is None:
             time.sleep(0.1)
+            if proc.poll() is not None:
+                break
             text = log.read_text(errors="replace")
             # The prefix and exception message are separate writes. Killing
             # after the prefix alone can lose the message under a slow JVM.
             main_exception = text.find(MAIN_THREW)
-            if main_exception >= 0 and "\n" in text[main_exception:]:
+            if java and main_exception >= 0 and "\n" in text[main_exception:]:
                 proc.kill()
                 proc.wait()
-                return 1, None, text[-2000:]
-            windows = WINDOW_LINE.findall(text[-4000:])
+                return Result(1, None, text[-2000:])
+            windows = WINDOW_LINE.findall(text[-4000:]) if java else []
             if len(windows) >= 3 and windows[-1] == windows[-2] == windows[-3]:
                 proc.kill()
                 proc.wait()
-                return None, None, f"repeats window {windows[-1]} without end\n{text[-2000:]}"
-            if time.monotonic() - start > TIMEOUT:
+                return Result(RepeatedWindow(windows[-1]), None, text[-2000:])
+            if time.monotonic() - start > timeout:
                 proc.kill()
                 proc.wait()
-                return None, None, f"timed out after {TIMEOUT} s\n{text[-2000:]}"
-    return proc.returncode, vcf_hash(f"{out}.vcf.gz"), log.read_text(errors="replace")
+                return Result(Stop.TIMEOUT, None, f"timed out after {timeout} s\n{text[-2000:]}")
+    return Result(proc.returncode, vcf_hash(f"{out}.vcf.gz"), log.read_text(errors="replace"))
 
 
 def error_messages(log_j, log_c, java_error=JAVA_ERROR):
@@ -306,36 +324,44 @@ def error_messages(log_j, log_c, java_error=JAVA_ERROR):
     return java.group(0).strip().removeprefix(MAIN_THREW).strip(), c[-1].strip()
 
 
+REPEATED = "Java repeats a window without end; C exits: does not advance"
+
+
+def agreement(java, c):
+    """Return the counter label for an observed agreement, or None to retain a failure."""
+    if isinstance(java.status, RepeatedWindow):
+        return REPEATED if c.status == 1 and STALL in c.log else None
+    if java.status == 0 and java.digest is not None and java.digest == c.digest:
+        if c.status == 0:
+            return "both succeed, same VCF"
+        if c.status == 1 and BGEN_EMPTY in c.log:
+            return "same VCF; no record left for the BGEN, so bgen= fails"
+    if java.status == 1 and c.status == 1:
+        messages = error_messages(java.log, c.log)
+        if messages is not None:
+            if messages[0] == messages[1]:
+                return f"both fail: {messages[0][:90]}"
+            return f"both fail, messages differ: java {messages[0][:60]!r}, C {messages[1][:60]!r}"
+    return None
+
+
 def check(s):
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         args = build(s, d)
         java = [JAVA, "-jar", JAR, *args]
-        rc_j, h_j, log_j = run(java, d / "out")
+        java_result = run(java, d / "out", java=True)
         c_args = [a.replace(f"out={d}/out", f"out={d}/c") for a in args]
         if s["bgen"] != "none":
             c_args.append(f"bgen={s['bgen']}")
         c = [BEAGLE, *c_args]
-        rc_c, h_c, log_c = run(c, d / "c")
-        java_loops = rc_j is None and rc_c == 1 and STALL in log_c
-        bgen_empty = rc_j == 0 and rc_c == 1 and BGEN_EMPTY in log_c and h_c == h_j is not None
-        # Both fail alike when Java prints an error line and C exits 1 with a
-        # message. A C signal (negative exit) or abort is never agreement.
-        messages = error_messages(log_j, log_c) if rc_j not in (None, 0) and rc_c == 1 else None
-        both_succeed = rc_j == 0 and rc_c == 0 and h_j == h_c and h_j is not None
-        ok = java_loops or bgen_empty or messages is not None or both_succeed
-        if java_loops:
-            OUTCOMES["Java repeats a window without end; C exits: does not advance"] += 1
-        elif bgen_empty:
-            OUTCOMES["same VCF; no record left for the BGEN, so bgen= fails"] += 1
-        elif both_succeed:
-            OUTCOMES["both succeed, same VCF"] += 1
-        elif messages is not None and messages[0] == messages[1]:
-            OUTCOMES[f"both fail: {messages[0][:90]}"] += 1
-        elif messages is not None:
-            # Counted, not failed: both fail with a message, worded differently.
-            OUTCOMES[f"both fail, messages differ: java {messages[0][:60]!r}, C {messages[1][:60]!r}"] += 1
-        if not ok:
+        c_result = run(c, d / "c")
+        outcome = agreement(java_result, c_result)
+        if outcome is not None:
+            OUTCOMES[outcome] += 1
+        else:
+            rc_j, h_j, log_j = java_result
+            rc_c, h_c, log_c = c_result
             if FAIL_DIR.exists():
                 shutil.rmtree(FAIL_DIR)
             shutil.copytree(d, FAIL_DIR)
@@ -377,7 +403,7 @@ def check_invalid(s):
         args = invalid_args(s, d)
         inputs = {p: p.read_bytes() for p in d.glob("*.vcf.gz")}
         java = [JAVA, "-jar", JAR, *args]
-        rc_j, _, log_j = run(java, d / "run-java")
+        rc_j, _, log_j = run(java, d / "run-java", java=True)
         c = [BEAGLE, *args]
         rc_c, _, log_c = run(c, d / "run-c")
         messages = error_messages(log_j, log_c, JAVA_REFUSAL) if rc_j == 1 and rc_c == 1 else None
@@ -410,9 +436,25 @@ sys.stderr.flush()
 time.sleep(10)
 """
     with tempfile.TemporaryDirectory() as tmp:
-        rc, _, log = run([sys.executable, "-c", child], Path(tmp) / "partial-exception")
+        rc, _, log = run([sys.executable, "-c", child], Path(tmp) / "partial-exception", java=True)
         assert rc == 1 and message in log, f"runner truncated the exception: {log!r}"
-    print("PASS runner waits for the complete Java exception line")
+        stalled = Result(1, None, "The window ending at 1:100 does not advance")
+        sleeper = [sys.executable, "-c", "import time; time.sleep(10)"]
+        deadline = run(sleeper, Path(tmp) / "timeout", java=True, timeout=0.1)
+        assert deadline.status is Stop.TIMEOUT and agreement(deadline, stalled) is None
+        repeat = "import time; print('Window 1 [1:1-100]\\n' * 3, flush=True); time.sleep(10)"
+        loop = run([sys.executable, "-c", repeat], Path(tmp) / "repeat", java=True)
+        assert loop.status == RepeatedWindow("[1:1-100]") and agreement(loop, stalled) == REPEATED
+        assert agreement(loop, Result(-1, None, STALL)) is None
+        assert agreement(loop, Result(1, None, "another refusal")) is None
+        ok = Result(0, "digest", "")
+        assert agreement(ok, ok) == "both succeed, same VCF"
+        assert agreement(ok, Result(1, "digest", BGEN_EMPTY)) == "same VCF; no record left for the BGEN, so bgen= fails"
+        assert agreement(ok, Result(0, None, "")) is None
+        error = Result(1, None, "ERROR a")
+        assert agreement(error, error) == "both fail: ERROR a"
+        assert agreement(error, Result(-1, None, "ERROR a")) is None
+    print("PASS runner distinguishes complete exceptions, repeated windows, timeouts and signals")
 
 
 def check_regressions():

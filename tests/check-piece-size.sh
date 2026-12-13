@@ -18,10 +18,10 @@ A=$1 B=$2
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
+plan=$(case_plan) || exit 1
 fail=0
 t5d_lines=0
 while read -r name _ _ args; do
-  selected "$name" || continue
   [[ " $args " == *" ref="* ]] || continue
   for t in ${NTHREADS:-2 18}; do
     run_ok=1
@@ -38,7 +38,9 @@ while read -r name _ _ args; do
     done
     if [ $run_ok = 0 ]; then fail=1; continue; fi
     a="$OUT/$name.t$t.a" b="$OUT/$name.t$t.b"
-    hash_a=$(vcf_hash "$a/out.vcf.gz") hash_b=$(vcf_hash "$b/out.vcf.gz")
+    if ! hash_a=$(vcf_hash "$a/out.vcf.gz") || ! hash_b=$(vcf_hash "$b/out.vcf.gz"); then
+      echo "FAIL $name nthreads=$t cannot decode or hash VCF"; fail=1; continue
+    fi
     lines=$(wc -l < "$a/T5d.txt" | tr -d ' ')
     if [ "$hash_a" != "$hash_b" ]; then
       echo "FAIL $name nthreads=$t VCF $hash_a from $A, $hash_b from $B"; fail=1
@@ -52,6 +54,6 @@ while read -r name _ _ args; do
     fi
     t5d_lines=$((t5d_lines + lines))
   done
-done < <(cases)
+done <<< "$plan"
 [ "$t5d_lines" -gt 0 ] || { echo "FAIL no run wrote T5d"; fail=1; }
 exit $fail

@@ -40,7 +40,7 @@ REPORT='runtime error:|ERROR: (Address|Leak|UndefinedBehavior)Sanitizer'
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
 fail=0
 if ASAN_OPTIONS=detect_leaks=0 "$SAN/build/security/refusals_test"; then
   echo "PASS sanitizer security refusals"
@@ -60,7 +60,6 @@ fi
 # The runs, one per line: name expect tags nthreads mode args...
 runs() {
   while read -r name expect tags args; do
-    selected "$name" || continue
     for t in ${NTHREADS:-1 2}; do
       for mode in vcf plink2 phased; do
         [ "$mode" = plink2 ] && has_tag "$tags" nonautosome && continue
@@ -68,7 +67,7 @@ runs() {
         echo "$name $expect $tags $t $mode $args"
       done
     done
-  done < <(cases)
+  done <<< "$plan"
 }
 # One run: prints its PASS or FAIL lines and returns 1 on FAIL. xargs runs it
 # in a child bash, so it and what it calls are exported below.
@@ -89,7 +88,8 @@ run() {  # name expect tags nthreads mode args...
 }
 export -f run case_verdict case_run vcf_hash want_hash thread_dependent
 export OUT SAN REPORT DATA SEED SHA
-runs > "$OUT/runs"
+runs > "$OUT/runs" || exit 1
+[ -s "$OUT/runs" ] || { echo "FAIL empty sanitizer plan"; exit 1; }
 # Each run's lines go to its own file, printed in table order once every run ends.
 # Each run also writes its exit status to a file, so a run that never started,
 # or whose shell died, has none.

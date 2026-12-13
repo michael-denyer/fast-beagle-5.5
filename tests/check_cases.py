@@ -109,6 +109,9 @@ for arg in "$@"; do
   case "$arg" in out=*) out=${arg#*=} ;; esac
 done
 printf '##fileformat=VCFv4.2\\n#CHROM\\n' | gzip > "$out.vcf.gz"
+if [ -n "$TRUNCATE" ]; then
+  python3 -c 'import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.write_bytes(p.read_bytes()[:-1])' "$out.vcf.gz"
+fi
 exit "${FAKE_EXIT:-0}"
 """)
         writes_vcf.chmod(0o755)
@@ -127,23 +130,40 @@ h=$(vcf_hash build/h.vcf.gz)
 judge threads-1 "1:$h,2:$h,18:0123456789abcdef" 1
 judge threads-18 "1:$h,2:$h,18:0123456789abcdef" 18
 judge exit-0 "$h" 2
+TRUNCATE=yes judge truncated "$h" 2
+judge missing-hash "1:$h" 2
 FAKE_EXIT=3 judge exit-3 "$h" 2
 FAKE_EXIT=3 judge refusal "exit=3" 2
 """,
             ],
         ).stdout
         rc = {line.split()[0]: line.split()[1] for line in verdicts.splitlines()}
-        assert rc == {"threads-1": "0", "threads-18": "1", "exit-0": "0", "exit-3": "1", "refusal": "0"}, verdicts
+        assert rc == {
+            "threads-1": "0",
+            "threads-18": "1",
+            "exit-0": "0",
+            "truncated": "1",
+            "missing-hash": "1",
+            "exit-3": "1",
+            "refusal": "0",
+        }, verdicts
         assert "want exit=0 0123456789abcdef" in verdicts, verdicts
-        print("PASS verdict rejects a wrong hash at 18 threads and an unexpected exit")
+        assert "truncated 1 cannot decode" in verdicts, verdicts
+        print("PASS verdict rejects truncated VCF, missing or wrong hash and unexpected exit")
 
-        selection = ["bash", "-c", "ROOT=$PWD; source tests/cases.sh; check_selection tests/oracle-cases.txt"]
+        selection = ["bash", "-c", "ROOT=$PWD; source tests/cases.sh; case_plan tests/oracle-cases.txt"]
         run(root, selection)
         run(root, selection, env=dict(os.environ, CASES="gt"))
-        typo = run(root, selection, env=dict(os.environ, CASES="gt no-such-case"), ok=False).stdout
+        typo = run(root, selection, env=dict(os.environ, CASES="gt no-such-case"), ok=False).stderr
         assert "FAIL no-such-case is not a case" in typo and "FAIL gt " not in typo, typo
         run(root, ["tests/check-oracle.sh", "true"], env=dict(os.environ, CASES="no-such-case"), ok=False)
-        print("PASS a CASES name missing from the tables fails the runner")
+        oracle = ["tests/check-oracle.sh", "false"]
+        for names in ["gt\timp", "gt\nimp"]:
+            result = run(root, oracle, env=dict(os.environ, CASES=names, NTHREADS="2"), ok=False)
+            assert "FAIL gt nthreads=2" in result.stdout and "FAIL imp nthreads=2" in result.stdout, result
+        run(root, oracle, env=dict(os.environ, CASES="   "), ok=False)
+        run(root, oracle, env=dict(os.environ, NTHREADS="   "), ok=False)
+        print("PASS case selection rejects unknown names and empty plans and handles whitespace")
 
         # A Beagle that prints the refusal, leaves the files named by LEAVE and exits FAKE_EXIT.
         refuses = root / "refuses"

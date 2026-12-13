@@ -108,7 +108,7 @@ failed() { echo "FAIL $*"; fail=1; }
 
 # Sets expect, tags and args to the case's row.
 read_case() {  # name
-  read -r expect tags args <<< "$(cases "${TABLES[@]}" | awk -v n="$1" '$1 == n {$1 = ""; print; exit}')"
+  read -r expect tags args <<< "$(awk -v n="$1" '$1 == n {$1 = ""; print; exit}' <<< "$plan")"
 }
 
 # The run's row in tests/bgen-hashes.txt must match the SHA-256 prefixes of its
@@ -194,6 +194,10 @@ check_both_fail() {  # label out message beagle-args...
 check_run() {  # name mode outcome beagle-args...
   local name=$1 mode=$2 outcome=$3 expect tags args out; shift 3
   read_case "$name"
+  if [ -z "$expect" ]; then
+    [ -n "${CASES:-}" ] || failed "unknown BGEN case $name"
+    return
+  fi
   out="$OUT/$name$(printf '%s' "$*" | tr -c 'a-z0-9.' '_')"
   case "$mode $outcome" in
     "plink2 ok" | "phased ok") check_ok "$name bgen=$mode${*:+ $*}" "$out.$mode" "$mode" "$name $mode${*:+ $*}" "$@" ;;
@@ -220,7 +224,7 @@ all_runs() {
     else
       echo "$name phased | ok"
     fi
-  done < <(cases "${TABLES[@]}")
+  done <<< "$plan"
   awk '!/^#/ && NF' <<< "$RUNS"
 }
 
@@ -254,13 +258,13 @@ partial_runs() {
     gt="$stall/targ.vcf" ref="$stall/ref.vcf" $(cat "$stall/args.txt") bgen=phased
 }
 
-check_selection "${TABLES[@]}" || fail=1
+plan=$(case_plan "${TABLES[@]}") || exit 1
 
 while IFS='|' read -r run outcome; do
   read -r name mode extra <<< "$run"
   read -r outcome <<< "$outcome"
   # shellcheck disable=SC2086  # extra is an argument list; splitting it is the point
-  selected "$name" && check_run "$name" "$mode" "$outcome" $extra
+  check_run "$name" "$mode" "$outcome" $extra
 done < <(all_runs)
 if [ ${#READER_FILES[@]} -gt 0 ]; then
   if decoded=$(bgen_reader "${READER_FILES[@]}"); then

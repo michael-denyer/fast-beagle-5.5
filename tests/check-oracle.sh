@@ -15,11 +15,11 @@ source "$ROOT/tests/cases.sh"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
-fail=0
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
+fail=0 runs=0
 while read -r name expect _ args; do
-  selected "$name" || continue
   for t in ${NTHREADS:-1 2 18}; do
+    runs=$((runs + 1))
     out="$OUT/$name.t$t"
     if case_verdict "$expect" "$args" "$out" "$t" "$@"; then
       echo "PASS $name nthreads=$t $VERDICT"
@@ -27,5 +27,6 @@ while read -r name expect _ args; do
       echo "FAIL $name nthreads=$t $VERDICT"; tail -5 "$out.run.log"; fail=1
     fi
   done
-done < <(cases)
+done <<< "$plan"
+[ "$runs" -gt 0 ] || { echo "FAIL no oracle runs"; exit 1; }
 exit $fail

@@ -18,18 +18,16 @@ TABIX="$ROOT/build/output/vcf_index_test tabix"
 # 17 BGZF blocks.
 CASES=${CASES:-imp-chroms imp-bref3-end imp-bref3-multi gt-map}
 
-check_selection "$ROOT/tests/oracle-cases.txt" || exit 1
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
 fail=0
 while read -r name expect _ args; do
-  selected "$name" || continue
   for t in 1 18; do
     out="$OUT/$name.t$t"
     if ! case_verdict "$expect" "$args tbi=true" "$out" "$t" "$BEAGLE"; then
       echo "FAIL $name nthreads=$t $VERDICT"; tail -5 "$out.run.log"; fail=1; continue
     fi
-    case_run "$args" "$out.plain" "$t" "$BEAGLE"
-    if [ "$(vcf_hash "$out.plain.vcf.gz")" != "$(vcf_hash "$out.vcf.gz")" ]; then
-      echo "FAIL $name nthreads=$t: the VCF differs from a run without tbi=true"; fail=1
+    if ! case_verdict "$expect" "$args" "$out.plain" "$t" "$BEAGLE"; then
+      echo "FAIL $name nthreads=$t without tbi=true: $VERDICT"; fail=1
     elif [ -e "$out.plain.vcf.gz.tbi" ]; then
       echo "FAIL $name nthreads=$t: a run without tbi=true wrote an index"; fail=1
     elif ! $TABIX "$out.vcf.gz" "$out.tabix.tbi"; then
@@ -40,5 +38,5 @@ while read -r name expect _ args; do
       echo "PASS $name nthreads=$t $VERDICT, $(($(wc -c < "$out.vcf.gz"))) bytes, index matches tabix"
     fi
   done
-done < <(cases)
+done <<< "$plan"
 exit $fail
