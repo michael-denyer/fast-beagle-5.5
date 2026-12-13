@@ -115,8 +115,13 @@ read_case() {  # name
 # .bgen, .sample and .info. Under RECORD=1 the row is collected instead. Sets
 # VERDICT on a mismatch.
 check_hashes() {  # out key
-  local key=$2 f got=() want
-  for f in "$1.bgen" "$1.sample" "$1.info"; do got+=("$($SHA "$f" | cut -c1-16)"); done
+  local key=$2 f got=() want digest
+  for f in "$1.bgen" "$1.sample" "$1.info"; do
+    if ! digest=$($SHA "$f" | cut -c1-16) || ! [[ "$digest" =~ ^[0-9a-f]{16}$ ]]; then
+      VERDICT="cannot hash $f"; return 1
+    fi
+    got+=("$digest")
+  done
   if [ -n "${RECORD:-}" ]; then echo "${got[*]} $key" >> "$OUT/hashes"; return; fi
   want=$(awk -v k="$key" '!/^#/ && NF {h = $1 " " $2 " " $3; $1 = $2 = $3 = ""; sub(/^ +/, "")
     if ($0 == k) {print h; exit}}' "$HASHES")
@@ -260,12 +265,14 @@ partial_runs() {
 
 plan=$(case_plan "${TABLES[@]}") || exit 1
 
+runs=$(all_runs) || exit 1
+[ -n "$runs" ] || { echo "FAIL empty BGEN plan"; exit 1; }
 while IFS='|' read -r run outcome; do
   read -r name mode extra <<< "$run"
   read -r outcome <<< "$outcome"
   # shellcheck disable=SC2086  # extra is an argument list; splitting it is the point
   check_run "$name" "$mode" "$outcome" $extra
-done < <(all_runs)
+done <<< "$runs"
 if [ ${#READER_FILES[@]} -gt 0 ]; then
   if decoded=$(bgen_reader "${READER_FILES[@]}"); then
     pass "bgen-reader decodes all ${#READER_FILES[@]} BGENs as our decoder does"

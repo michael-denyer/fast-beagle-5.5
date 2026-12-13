@@ -86,8 +86,9 @@ oracle_trace() {
 trace_threads() {
   local t thread_cases
   # shellcheck source=cases.sh
-  thread_cases=$(ROOT=$PWD; source tests/cases.sh; case_plan | while read -r name expect _; do
+  thread_cases=$(ROOT=$PWD; source tests/cases.sh; case_plan tests/oracle-cases.txt | while read -r name expect _; do
     if thread_dependent "$expect"; then printf '%s ' "$name"; fi; done) || return 1
+  [ -n "$thread_cases" ] || { echo "FAIL no thread-dependent cases"; return 1; }
   for t in 1 18; do
     # shellcheck disable=SC2086  # the seam list splits into arguments
     NTHREADS=$t CASES="$thread_cases" tests/check-trace.sh $THREAD_SEAMS || return 1

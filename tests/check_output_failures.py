@@ -31,9 +31,9 @@ INPUTS = {
 }
 
 
-def run(args):
+def run(args, *, wrapper=()):
     return subprocess.run(
-        [str(BEAGLE), "nthreads=2", "seed=-99999", *[f"{k}={v}" for k, v in args.items()]],
+        [*wrapper, str(BEAGLE), "nthreads=2", "seed=-99999", *[f"{k}={v}" for k, v in args.items()]],
         capture_output=True,
         text=True,
         timeout=30,
@@ -188,10 +188,27 @@ class OutputFailures(unittest.TestCase):
             previous = {
                 prefix.with_suffix(s): prefix.with_suffix(s).read_bytes() for s in (".vcf.gz", *OPTIONAL_SUFFIXES)
             }
+            log = prefix.with_suffix(".log")
+            old_log = log.read_bytes()
+            refused = run({**args, "gt": vcf})
+            self.assertEqual(refused.returncode, 1, refused.stderr)
+            self.assertIn("VCF output file equals input file", refused.stderr)
+            self.assertEqual(log.read_bytes(), old_log)
+            self.assertEqual({p: p.read_bytes() for p in previous}, previous)
+
+            # A file size limit makes the staged VCF fail during compression.
+            # Ignore SIGXFSZ in the child so the writer receives a write error.
+            limit = ("bash", "-c", 'trap "" XFSZ; ulimit -f 16 || exit 2; exec "$@"', "limited")
+            broken = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix}, wrapper=limit)
+            self.assertEqual(broken.returncode, 1, broken.stderr)
+            self.assertIn(f"Error writing {vcf}", broken.stderr)
+            self.assertEqual({p: p.read_bytes() for p in previous}, previous)
+            self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
+
             failed = run({**args, "gt": ROOT / "data/target.nan.vcf.gz", "ref": ROOT / "data/ref.nan.vcf.gz", "err": 0})
             self.assertEqual(failed.returncode, 1, failed.stderr)
             self.assertIn("cannot encode a non-finite allele probability", failed.stderr)
-            self.assertIn(failed.stderr.strip(), prefix.with_suffix(".log").read_text())
+            self.assertIn(failed.stderr.strip(), log.read_text())
             self.assertEqual({p: p.read_bytes() for p in previous}, previous)
             self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
 
@@ -202,6 +219,21 @@ class OutputFailures(unittest.TestCase):
             for path, old in previous.items():
                 self.assertNotEqual(path.read_bytes(), old, path)
             self.assertEqual(vcf.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
+
+    def test_late_sample_open_failure_preserves_previous_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "result"
+            sample = prefix.with_suffix(".sample")
+            sample.mkdir()
+            previous = {prefix.with_suffix(s): s.encode() for s in (".vcf.gz", ".vcf.gz.tbi", ".bgen", ".info")}
+            for path, data in previous.items():
+                path.write_bytes(data)
+            proc = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "bgen": "phased", "tbi": "true"})
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertEqual(proc.stderr.strip(), f"Error opening {sample}")
+            self.assertTrue(sample.is_dir())
+            self.assertEqual({p: p.read_bytes() for p in previous}, previous)
             self.assertFalse(list(Path(tmp).glob("result.tmp.*")))
 
     def test_supplied_then_estimated_phase_with_and_without_trace(self):
@@ -427,14 +459,18 @@ class OutputFailures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "target.vcf"
-            target.write_text(VCF)
             prefix = root / "result"
             Path(str(prefix) + ".log").symlink_to("/dev/full")
-            proc = run({"gt": target, "out": prefix, "bgen": "phased", "tbi": "true"})
-            self.assertEqual(proc.returncode, 1, proc.stderr)
-            self.assertEqual(proc.stderr.strip(), f"Error writing {prefix}.log")
-            for suffix in (".bgen", ".info", ".sample", ".vcf.gz", ".vcf.gz.tbi"):
-                self.assertGreater(Path(str(prefix) + suffix).stat().st_size, 0, suffix)
+            for chrom in ("1", "2"):
+                target.write_text(VCF.replace("\n1\t", f"\n{chrom}\t"))
+                proc = run({"gt": target, "out": prefix, "bgen": "phased", "tbi": "true"})
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(proc.stderr.strip(), f"Error writing {prefix}.log")
+                for suffix in (".vcf.gz", *OPTIONAL_SUFFIXES):
+                    self.assertGreater(prefix.with_suffix(suffix).stat().st_size, 0, suffix)
+                with gzip.open(prefix.with_suffix(".vcf.gz"), "rt") as f:
+                    self.assertEqual([row.split("\t")[0] for row in f if not row.startswith("#")], [chrom, chrom])
+                self.assertFalse(list(root.glob("result.tmp.*")))
 
 
 if __name__ == "__main__":

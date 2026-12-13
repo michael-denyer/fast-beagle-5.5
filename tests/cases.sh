@@ -9,21 +9,29 @@ SHA=$(command -v sha256sum || echo "shasum -a 256")
 
 # Read the tables once. Validate and select the same whitespace-separated
 # names in table order. Callers check the result before running any case.
-case_plan() {  # [table...]
-  CASES="${CASES:-}" awk '
+case_plan() {  # [--skip names] table...
+  local skip=
+  if [ "${1:-}" = --skip ]; then skip=$2; shift 2; fi
+  [ "$#" -gt 0 ] || { echo "FAIL missing case table" >&2; return 1; }
+  CASES="${CASES:-}" SKIP="$skip" awk '
     BEGIN {
       names = ENVIRON["CASES"]
       n = split(names, list, /[[:space:]]+/)
       for (i = 1; i <= n; ++i) if (list[i] != "") wanted[list[i]] = 1
+      n = split(ENVIRON["SKIP"], list, /[[:space:]]+/)
+      for (i = 1; i <= n; ++i) skipped[list[i]] = 1
     }
-    !/^#/ && NF && (names == "" || $1 in wanted) { print; seen[$1] = 1; ++rows }
+    !/^#/ && NF {
+      seen[$1] = 1
+      if ((names == "" || $1 in wanted) && !($1 in skipped)) { print; ++rows }
+    }
     END {
       for (name in wanted) if (!(name in seen)) {
         print "FAIL " name " is not a case in the selected tables" > "/dev/stderr"; bad = 1
       }
       if (!rows) { print "FAIL empty case plan" > "/dev/stderr"; bad = 1 }
       if (bad) exit 1
-    }' "${@:-$ROOT/tests/oracle-cases.txt}"
+    }' "$@"
 }
 
 has_tag() {  # tags tag

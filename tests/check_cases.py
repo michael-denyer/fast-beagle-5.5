@@ -101,6 +101,11 @@ exit 1
         env["CASES"] = "edge-markers"
         run(root, ["tests/check-trace.sh", "T1a"], env=env)
         print("PASS intentional refusal accepted")
+        trace = ["tests/run-trace.sh", "build/trace", str(binary), "trace={trace}"]
+        run(root, trace, env=dict(env, SKIP="edge-markers"), ok=False)
+        skipped = run(root, trace, env=dict(env, CASES="gt imp edge-markers", SKIP="gt\timp"))
+        assert skipped.stdout.split() == ["edge-markers", "exit=1", "T1a.txt"], skipped.stdout
+        print("PASS trace exclusions handle whitespace and reject an empty plan")
 
         # A Beagle that writes the same VCF on every run and exits FAKE_EXIT.
         writes_vcf = root / "writes-vcf"
@@ -157,6 +162,8 @@ FAKE_EXIT=3 judge refusal "exit=3" 2
         typo = run(root, selection, env=dict(os.environ, CASES="gt no-such-case"), ok=False).stderr
         assert "FAIL no-such-case is not a case" in typo and "FAIL gt " not in typo, typo
         run(root, ["tests/check-oracle.sh", "true"], env=dict(os.environ, CASES="no-such-case"), ok=False)
+        missing = run(root, ["tests/check-oracle.sh", "true"], env=dict(os.environ, CASES="gt", NTHREADS="2"), ok=False)
+        assert "cannot decode or hash" in missing.stdout, missing
         oracle = ["tests/check-oracle.sh", "false"]
         for names in ["gt\timp", "gt\nimp"]:
             result = run(root, oracle, env=dict(os.environ, CASES=names, NTHREADS="2"), ok=False)

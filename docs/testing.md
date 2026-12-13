@@ -35,7 +35,7 @@ The script records in `data/.fixtures.sha256` a hash of itself, the three case t
 
 `tests/check-oracle.sh` runs an implementation on the fixtures at 1, 2 and 18 threads and compares its output with the hashes in `tests/oracle-cases.txt`. `NTHREADS` overrides the thread counts.
 
-- `CASES="gt imp"` restricts the run. Names can be separated by spaces, tabs or newlines. An unknown name or an empty selection fails the run. The same holds for the sanitizer, trace and BGEN runners.
+- `CASES="gt imp"` restricts the run. Names can be separated by spaces, tabs or newlines. An unknown case or an empty selection fails the run. Trace runs apply whitespace-separated `SKIP` exclusions before checking for an empty selection. The same holds for the sanitizer, trace and BGEN runners.
 - Beagle's output depends on the thread count when a window is longer than 4 cM. Such cases record one hash per thread count, as `thread:hash` pairs.
 
 ## Case tables
@@ -78,7 +78,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
 - a bref3 header whose sample count overflows when doubled. This case runs for the C build only, because the jar's result depends on its heap size.
 - a first window that MarkerMap rejects, followed by a malformed target or reference line, duplicate marker or invalid marker order in the second window. fast-beagle reads the second window while it phases the first, and must report only the first window's error. These cases run for the C build only, because the jar reports the malformed line, at startup or depending on thread timing ([divergences](beagle-divergences.md)).
 
-`tests/check_output_failures.py build/beagle` checks that log, VCF, BGEN and tabix destinations refuse collisions with input files before writing. It checks failed and successful reruns at a populated prefix, preservation of the VCF permissions and equality of traced and untraced output across a switch from supplied to estimated phase. It covers both BGEN modes, the tabix index, relative paths, symbolic links and hard links. It also checks that disabled outputs do not cause refusals, that nonfinite phased BGEN probabilities fail with a message and leave no BGEN files, and that a large `ne=` saturates the reported population size as Java does. The gate runs these checks normally and under the sanitizers, with leak detection off for the expected failures.
+`tests/check_output_failures.py build/beagle` checks that log, VCF, BGEN and tabix destinations refuse collisions with input files before writing. At a populated prefix it checks early refusal, a VCF write error under a file size limit, a failed BGEN export, a blocked sample path and successful replacement with preserved VCF permissions. It also compares traced and untraced output across a switch from supplied to estimated phase. It covers both BGEN modes, the tabix index, relative paths, symbolic links and hard links. It also checks that disabled outputs do not cause refusals, that nonfinite phased BGEN probabilities fail with a message and leave no BGEN files, and that a large `ne=` saturates the reported population size as Java does. The gate runs these checks normally and under the sanitizers, with leak detection off for the expected failures.
 
 ## Compare trace seams
 

@@ -18,7 +18,7 @@ A=$1 B=$2
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-plan=$(case_plan) || exit 1
+plan=$(case_plan "$ROOT/tests/oracle-cases.txt") || exit 1
 fail=0
 t5d_lines=0
 while read -r name _ _ args; do
