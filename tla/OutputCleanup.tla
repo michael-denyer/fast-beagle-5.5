@@ -607,7 +607,7 @@ OneCleanup ==
     /\ \A t, u \in Threads : HRemoving(t) /\ HRemoving(u) => t = u
     /\ ~((\E t \in Threads : Removing(t)) /\ (\E t \in Threads : HRemoving(t)))
 
-\* docs/usage.md:73 "An error before publication ... leaves the old files in place."
+\* docs/usage.md:73 "An error before publication leaves the old files in place."
 ErrorKeepsOld == Ended /\ errEarly => OldInPlace
 
 \* docs/usage.md:75 "SIGHUP, SIGINT or SIGTERM before publication removes the
@@ -634,8 +634,8 @@ OnlyPrivateRemoved == Ended => \A f \in Files : Dest(f) = mdest[f]
 \* run_outputs.c:142 "Backups survive a failed rollback."
 BackupsSurvive == Ended => \A f \in restoreFailed : oldLoc[f] = "backup"
 
-\* docs/usage.md:73 "An error before publication removes the private
-\* directory", unless a signal ended the process first.
+\* An error before publication also removes the private directory, unless a
+\* signal ended the process first.
 ErrorRemovesDir == Ended /\ errEarly /\ proc # "signal" => ~dir
 
 \* A successful run leaves the new files at their destinations and neither
