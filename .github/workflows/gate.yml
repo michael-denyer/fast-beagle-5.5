@@ -149,7 +149,7 @@ jobs:
           GATE_TIER: ${{ needs.plan.outputs.tier }}
           GATE_GROUP: ${{ matrix.group }}
           GATE_FUZZ: ${{ needs.plan.outputs.fuzz }}
-          # The mutations take minutes and give the same verdict on both runners.
+          # The mutations give the same verdict on both runners.
           TLA_MUTATIONS: ${{ needs.plan.outputs.mutations == 'true' && runner.os == 'Linux' && '1' || '' }}
         run: PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh .
       - name: Tail of every check log

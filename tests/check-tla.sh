@@ -37,6 +37,8 @@ mkdir -p "$ROOT/data"
 if [ ! -f "$TARBALL" ]; then
   curl -LSf -o "$TARBALL.part" "https://github.com/mattzcarey/everystate/releases/download/$EVERYSTATE_VERSION/everystate-$ES_ASSET.tar.gz" \
     || { echo "FAIL download everystate $EVERYSTATE_VERSION $ES_ASSET"; exit 1; }
+  got=$($SHA "$TARBALL.part" | cut -d' ' -f1)
+  [ "$got" = "$ES_SHA256" ] || { echo "FAIL $TARBALL.part has sha256 $got, want $ES_SHA256"; exit 1; }
   mv "$TARBALL.part" "$TARBALL"
 fi
 got=$($SHA "$TARBALL" | cut -d' ' -f1)
@@ -86,9 +88,9 @@ formal_verify_scripts() {
 matrix_checks() {
   local spec=$1 scripts
   scripts=$(formal_verify_scripts) || { echo "FAIL fetch agent-formal-verify $FORMAL_VERIFY_COMMIT"; fail=1; return; }
-  TLC_ENGINE=tlc TLC_JAR="$JAR" bash "$scripts/tlc-matrix.sh" "$ROOT/tla/$spec.matrix" witness || fail=1
+  TLC_ENGINE=everystate EVERYSTATE="$ES" bash "$scripts/tlc-matrix.sh" "$ROOT/tla/$spec.matrix" witness || fail=1
   if [ "${TLA_MUTATIONS:-}" = 1 ]; then
-    TLC_ENGINE=tlc TLC_JAR="$JAR" python3 "$scripts/mutate.py" "$ROOT/tla/$spec.mutations" || fail=1
+    TLC_ENGINE=everystate EVERYSTATE="$ES" python3 "$scripts/mutate.py" "$ROOT/tla/$spec.mutations" || fail=1
   fi
 }
 
