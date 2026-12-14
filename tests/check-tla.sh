@@ -18,7 +18,8 @@ done
 # A pinned commit, not a release: v0.4.11, the latest, runs LineReader for over
 # 35 minutes (https://github.com/mattzcarey/everystate/issues/228).
 EVERYSTATE_REV=7e6d3fddca3144fac4e0d148977e903045fad5dd
-ES_ROOT="$ROOT/data/everystate-$EVERYSTATE_REV"
+# Named by platform: CI caches data/ under one key for its Linux and macOS runners.
+ES_ROOT="$ROOT/data/everystate-$EVERYSTATE_REV-$(uname -s)-$(uname -m)"
 ES="$ES_ROOT/bin/everystate"
 if [ ! -x "$ES" ]; then
   command -v cargo > /dev/null || { echo "FAIL cargo not found, and building everystate needs it: install Rust from https://rustup.rs"; exit 1; }
