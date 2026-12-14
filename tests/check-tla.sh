@@ -2,7 +2,8 @@
 # Model-checks the TLA+ specs in tla/ with everystate, a TLC-compatible model
 # checker, over a matrix of constants. docs/testing.md says what each spec
 # models. Each run checks the spec's invariants, no deadlock, and its liveness
-# properties. Needs cargo; builds everystate EVERYSTATE_REV into data/.
+# properties. Downloads this platform's everystate EVERYSTATE_VERSION into data/,
+# checked against its sha256.
 #
 # Usage: tests/check-tla.sh [Spec ...]   (default: every spec in SPECS)
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
@@ -15,21 +16,31 @@ for spec in "$@"; do
   for s in "${SPECS[@]}"; do [ "$s" != "$spec" ] || known=1; done
   [ $known = 1 ] || { echo "FAIL unknown spec $spec"; exit 1; }
 done
-# A pinned commit, not a release: v0.4.11, the latest, runs LineReader for over
-# 35 minutes (https://github.com/mattzcarey/everystate/issues/228).
-EVERYSTATE_REV=7e6d3fddca3144fac4e0d148977e903045fad5dd
-# Named by platform: CI caches data/ under one key for its Linux and macOS runners.
-ES_ROOT="$ROOT/data/everystate-$EVERYSTATE_REV-$(uname -s)-$(uname -m)"
-ES="$ES_ROOT/bin/everystate"
-if [ ! -x "$ES" ]; then
-  command -v cargo > /dev/null || { echo "FAIL cargo not found, and building everystate needs it: install Rust from https://rustup.rs"; exit 1; }
-  cargo install --locked --git https://github.com/mattzcarey/everystate --rev "$EVERYSTATE_REV" \
-      --root "$ES_ROOT" everystate \
-    || { echo "FAIL build everystate $EVERYSTATE_REV"; exit 1; }
+EVERYSTATE_VERSION=v0.4.12
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) ES_ASSET=darwin-arm64 ES_SHA256=9cc917ad19df23575dd419dd0464e829daccf402b7f0738b4268e8b853ea3044 ;;
+  Darwin-x86_64) ES_ASSET=darwin-x64 ES_SHA256=6287b2f4cdad065ee08dca38f306860d861295671a2ba15527103b34367d6bf4 ;;
+  Linux-aarch64) ES_ASSET=linux-arm64 ES_SHA256=9315d21e45ee131f6e49b9ab95efa9aa099189cbc63d3957d6e98463b548c1a2 ;;
+  Linux-x86_64) ES_ASSET=linux-x64 ES_SHA256=31bbdb3ccccd7da2bcdcd1c2c76cce58bbf68b64ffe33a5deaa34c038f0795e1 ;;
+  *) echo "FAIL everystate $EVERYSTATE_VERSION has no build for $(uname -s) $(uname -m)"; exit 1 ;;
+esac
+TARBALL="$ROOT/data/everystate-$EVERYSTATE_VERSION-$ES_ASSET.tar.gz"
+SHA=$(command -v sha256sum || echo "shasum -a 256")
+
+mkdir -p "$ROOT/data"
+if [ ! -f "$TARBALL" ]; then
+  curl -LSf -o "$TARBALL.part" "https://github.com/mattzcarey/everystate/releases/download/$EVERYSTATE_VERSION/everystate-$ES_ASSET.tar.gz" \
+    || { echo "FAIL download everystate $EVERYSTATE_VERSION $ES_ASSET"; exit 1; }
+  mv "$TARBALL.part" "$TARBALL"
 fi
+got=$($SHA "$TARBALL" | cut -d' ' -f1)
+[ "$got" = "$ES_SHA256" ] || { echo "FAIL $TARBALL has sha256 $got, want $ES_SHA256"; exit 1; }
 
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
+mkdir "$OUT/bin"
+tar -xzf "$TARBALL" -C "$OUT/bin" everystate || { echo "FAIL unpack $TARBALL"; exit 1; }
+ES="$OUT/bin/everystate"
 fail=0
 
 # check <Spec> <label> <invariants> <properties> <<< "<constant assignments>":
