@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -14,7 +15,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <htslib/hfile.h>
@@ -185,12 +185,12 @@ _Noreturn static void await_end(void) {
  * interrupted publication leaves them. A handler that finds them taken waits
  * for NONE, so none may run on this thread meanwhile. */
 static void discard_work(void) {
-    sigset_t set;
+    sigset_t set, mask;
     interrupts(&set);
-    pthread_sigmask(SIG_BLOCK, &set, NULL);
+    pthread_sigmask(SIG_BLOCK, &set, &mask);
     int state = CLEANUP_ARMED;
     while (!atomic_compare_exchange_strong(&cleanup.state, &state, CLEANUP_DISCARDING) && state == CLEANUP_CLAIMING) {
-        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+        poll(NULL, 0, 1);
         state = CLEANUP_ARMED;
     }
     if (state == CLEANUP_ARMED) {
@@ -199,6 +199,7 @@ static void discard_work(void) {
     } else if (state == CLEANUP_DISCARDING) {
         await_end();
     }
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
 }
 
 /* Async-signal-safe. A handler that finds the files taken, or main deciding,
@@ -208,7 +209,7 @@ static void discard_on_signal(int sig) {
     int state = CLEANUP_ARMED;
     while (!atomic_compare_exchange_strong(&cleanup.state, &state, CLEANUP_DISCARDING)
             && (state == CLEANUP_DISCARDING || state == CLEANUP_CLAIMING)) {
-        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+        poll(NULL, 0, 1);
         state = CLEANUP_ARMED;
     }
     if (state == CLEANUP_ARMED) remove_work();

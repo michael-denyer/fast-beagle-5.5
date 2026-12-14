@@ -33,7 +33,7 @@ detects SignalCleans
 
 mutation exit mask: exit()'s discard_work leaves the interrupts unblocked, so a handler on its thread waits for itself
 detects Terminates
-- Masked(t) == \/ ctx[t] # "pub" /\ pc[t] \in {"drm", "drmdir", "dwait", "dend"}
+- Masked(t) == \/ ctx[t] # "pub" /\ pc[t] \in {"drm", "drmdir", "dwait"}
 + Masked(t) == \/ FALSE
 
 mutation remove passes: remove_work unlinks once and gives up when rmdir finds a file main created meanwhile
@@ -131,7 +131,7 @@ detects Terminates
 
 # From the property review.
 
-mutation the rollback leaves a new file installed where no old one existed (:400)
+mutation the rollback leaves a new file installed where no old one existed (:401)
 detects RollbackRestores
 - [] i \notin saved /\ i \in installed ->
 -               /\ newLoc' = [newLoc EXCEPT ![i] = "gone"]
@@ -140,12 +140,12 @@ detects RollbackRestores
 + [] i \notin saved /\ i \in installed ->
 +               /\ UNCHANGED <<oldLoc, newLoc, mdest>>
 
-mutation publication leaves every backup after success (:384-387 do nothing)
+mutation publication leaves every backup after success (:385-388 do nothing)
 detects SuccessPublishes
 - /\ oldLoc' = IF i \in saved THEN [oldLoc EXCEPT ![i] = "gone"] ELSE oldLoc
 + /\ UNCHANGED oldLoc
 
-mutation publication skips remove_work after success (:389), leaving the private directory
+mutation publication skips remove_work after success (:390), leaving the private directory
 detects SuccessPublishes
 - /\ pc' = [pc EXCEPT ![Main] = "drm"] /\ ctx' = [ctx EXCEPT ![Main] = "pub"]
 + /\ pc' = [pc EXCEPT ![Main] = "join"] /\ ctx' = [ctx EXCEPT ![Main] = "pub"]

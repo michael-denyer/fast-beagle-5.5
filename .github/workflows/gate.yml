@@ -58,7 +58,7 @@ jobs:
           case $EVENT in
             pull_request)
               files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
-              tier=$(printf '%s\n' "$files" | tests/gate-tier.sh)
+              tier=$(if [ -n "$files" ]; then printf '%s\n' "$files"; fi | tests/gate-tier.sh)
               if [ "$tier" = none ]; then run=false; fi
               while IFS= read -r f; do
                 case $f in tla/* | tests/check-tla.sh) mutations=true ;; esac

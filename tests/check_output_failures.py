@@ -406,7 +406,9 @@ class OutputFailures(unittest.TestCase):
             prefix = root / "result"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
             self.assertEqual(first.returncode, 0, first.stderr)
-            previous = prefix.with_suffix(".vcf.gz").read_bytes()
+            # Bytes no rerun writes, so the checks below tell the old file from a new one.
+            previous = b"previous run\n"
+            prefix.with_suffix(".vcf.gz").write_bytes(previous)
             proc = subprocess.Popen(
                 [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={ROOT / 'data/ref.vcf.gz'}", f"out={prefix}"],
                 env=interposer(root / "slow_mkdtemp.dylib", slow_mkdtemp, "mkdtemp"),
@@ -440,7 +442,9 @@ class OutputFailures(unittest.TestCase):
             prefix = root / "result"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
             self.assertEqual(first.returncode, 0, first.stderr)
-            previous = prefix.with_suffix(".vcf.gz").read_bytes()
+            # Bytes no rerun writes, so the checks below tell the old file from a new one.
+            previous = b"previous run\n"
+            prefix.with_suffix(".vcf.gz").write_bytes(previous)
             target = root / "target.vcf"
             target.write_text(VCF + "1\t300\tv3\tA\n")
             proc = subprocess.Popen(
@@ -479,7 +483,9 @@ class OutputFailures(unittest.TestCase):
             prefix = root / "result"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
             self.assertEqual(first.returncode, 0, first.stderr)
-            previous = prefix.with_suffix(".vcf.gz").read_bytes()
+            # Bytes no rerun writes, so the checks below tell the old file from a new one.
+            previous = b"previous run\n"
+            prefix.with_suffix(".vcf.gz").write_bytes(previous)
             rerun = run(
                 {"gt": ROOT / "data/ref.vcf.gz", "out": prefix},
                 env=interposer(root / "exit.dylib", exit_after_backup, "rename"),
@@ -519,7 +525,9 @@ class OutputFailures(unittest.TestCase):
             prefix = root / "result"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
             self.assertEqual(first.returncode, 0, first.stderr)
-            previous = prefix.with_suffix(".vcf.gz").read_bytes()
+            # Bytes no rerun writes, so the checks below tell the old file from a new one.
+            previous = b"previous run\n"
+            prefix.with_suffix(".vcf.gz").write_bytes(previous)
             rerun = run(
                 {"gt": ROOT / "data/ref.vcf.gz", "out": prefix},
                 env=interposer(root / "report.dylib", report_at_claim, "chmod", "fflush"),
@@ -543,7 +551,9 @@ class OutputFailures(unittest.TestCase):
             prefix = root / "result"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
             self.assertEqual(first.returncode, 0, first.stderr)
-            previous = prefix.with_suffix(".vcf.gz").read_bytes()
+            # Bytes no rerun writes, so the checks below tell the old file from a new one.
+            previous = b"previous run\n"
+            prefix.with_suffix(".vcf.gz").write_bytes(previous)
             rerun = run(
                 {"gt": ROOT / "data/ref.vcf.gz", "out": prefix},
                 env=interposer(root / "fail_rename.dylib", fail_install_and_restore, "rename"),
@@ -553,6 +563,44 @@ class OutputFailures(unittest.TestCase):
             (staged,) = root.glob("result.tmp.*")
             self.assertEqual((staged / "old.vcf.gz").read_bytes(), previous)
             self.assertTrue((staged / "new.vcf.gz").is_file())
+
+    def test_signal_during_later_exit_work_ends_run(self):
+        if sys.platform != "darwin":
+            self.skipTest("adds a slow atexit hook with a macOS dylib")
+        # Registered before main, so exit() runs it after discard_work.
+        late_exit = (
+            "#include <fcntl.h>\n#include <stdlib.h>\n#include <unistd.h>\n"
+            "static void late(void) {\n"
+            '    close(open(getenv("LATE_MARKER"), O_WRONLY | O_CREAT, 0644));\n    sleep(3);\n}\n'
+            "__attribute__((constructor)) static void setup(void) { atexit(late); }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "result"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            dylib = root / "late_exit.dylib"
+            subprocess.run(["cc", "-dynamiclib", "-o", dylib, "-x", "c", "-"], input=late_exit, text=True, check=True)
+            marker = root / "in-exit"
+            proc = subprocess.Popen(
+                [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={ROOT / 'data/ref.vcf.gz'}", f"out={prefix}"],
+                env={**os.environ, "DYLD_INSERT_LIBRARIES": str(dylib), "LATE_MARKER": str(marker)},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists():
+                    self.assertIsNone(proc.poll(), "exited before the late atexit hook")
+                    self.assertLess(time.monotonic(), deadline, "the late atexit hook never ran")
+                    time.sleep(0.01)
+                sent = time.monotonic()
+                proc.send_signal(signal.SIGTERM)
+                self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+                self.assertLess(time.monotonic() - sent, 2)
+            finally:
+                proc.kill()
+                proc.wait()
 
     def test_late_sample_open_failure_preserves_previous_data(self):
         with tempfile.TemporaryDirectory() as tmp:

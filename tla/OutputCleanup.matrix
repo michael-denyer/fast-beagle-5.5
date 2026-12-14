@@ -32,7 +32,7 @@ reach CleanExit | witness-clean-exit
 run boundary stage n=2 old-index | N=2 Existed={1,2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
 run boundary write n=3 fresh-bgen | N=3 Existed={2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
 run boundary publish n=3 all-old | N=3 Existed={1,2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
-# A rename fails after a BGEN output with no old file was installed, so the rollback unlinks it (:400).
+# A rename fails after a BGEN output with no old file was installed, so the rollback unlinks it (:401).
 run fresh-installed rename n=3 | N=3 Existed={3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
 # Each pair of options that act on the cleanup state or the renames, two at most per run.
 run pair signals=2+exit | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
@@ -69,7 +69,7 @@ check INVARIANTS ErrorKeepsOld
 run keepsold error+signal write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
 run keepsold error+rename publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=TRUE RestoreFails=FALSE Start="publish"
 run keepsold error stage n=3 | N=3 Existed={1,2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="stage"
-# guards util_exiting at :362: an exit on another thread just before the claim stops publication.
+# guards util_exiting at :363: an exit on another thread just before the claim stops publication.
 run keepsold exit publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
 
 # Property 2, docs/usage.md:75: a signal before publication removes the private directory and leaves the old files.
@@ -77,7 +77,7 @@ spec OutputCleanup.tla
 check INVARIANTS SignalCleans
 run cleans-pass signals=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
 run cleans-pass signal+rename publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
-# guards the mask at :284-328: no default action between mkdtemp and the handlers.
+# guards the mask at :285-329: no default action between mkdtemp and the handlers.
 run cleans signal stage | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
 # guards remove_work's passes: main creates a work file after the handler unlinked it.
 run cleans signal write | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
@@ -101,7 +101,7 @@ run notlost-pass signals=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r
 run notlost-pass signal+rename | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
 # guards exit() leaving PUBLISHING: an exit on another thread while main's renames continue.
 run notlost exit publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
-# guards :406: install and restore both fail, and the work files stay.
+# guards :407: install and restore both fail, and the work files stay.
 run notlost rename+restore publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=TRUE Start="publish"
 
 # Property 5: the process always ends. One option per run, and a signal with an exit; RestoreFails needs RenameFails to act.
