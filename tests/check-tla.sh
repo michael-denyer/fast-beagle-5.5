@@ -8,7 +8,7 @@
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
+SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish OutputCleanup VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
 [ $# -gt 0 ] || set -- "${SPECS[@]}"
 for spec in "$@"; do
   known=0
@@ -131,6 +131,67 @@ OutputPublish() {
   N = $n
 EOF
   done
+}
+
+OutputCleanup() {
+  # tla/OutputCleanup.matrix's constant sets, each checked against every property.
+  # N Existed WriteIndex Others OthersExit Signals ErrorBeforePub RenameFails RestoreFails Start
+  while read -r n existed index others exits signals error rename restore start; do
+    check OutputCleanup "n=$n existed=$existed index=$index others=$others exit=$exits signals=$signals error=$error rename=$rename restore=$restore start=$start" \
+      "TypeOK OneCleanup BackupsSurvive OnlyPrivateRemoved ErrorKeepsOld SignalCleans InterruptKeeps NewNotLost ErrorRemovesDir SuccessPublishes RollbackRestores ExitEndsCleanly" \
+      "Terminates" <<EOF
+  N = $n
+  Existed = $existed
+  WriteIndex = $index
+  Others = $others
+  OthersExit = $exits
+  Signals = $signals
+  ErrorBeforePub = $error
+  RenameFails = $rename
+  RestoreFails = $restore
+  Start = "$start"
+EOF
+  done <<'RUNS'
+2 {1,2} FALSE {r1} FALSE 0 FALSE FALSE FALSE stage
+3 {2} TRUE {r1} FALSE 0 FALSE FALSE FALSE write
+3 {1,2,3} TRUE {r1} FALSE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} TRUE 2 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE stage
+2 {1,2} TRUE {r1} FALSE 1 FALSE TRUE FALSE publish
+3 {2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} TRUE 0 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} TRUE 0 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE TRUE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE TRUE publish
+2 {1,2} TRUE {r1} FALSE 0 TRUE TRUE FALSE publish
+3 {2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
+2 {1,2} TRUE {r1,r2} TRUE 1 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 2 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 TRUE FALSE FALSE publish
+2 {2} FALSE {r1} TRUE 0 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE write
+2 {2} FALSE {r1} FALSE 0 FALSE TRUE FALSE publish
+2 {2} FALSE {r1} FALSE 0 FALSE TRUE TRUE publish
+2 {2} FALSE {r1} FALSE 0 FALSE FALSE FALSE publish
+3 {1,2,3} TRUE {r1} FALSE 0 TRUE FALSE FALSE stage
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 2 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE stage
+2 {2} FALSE {} FALSE 1 TRUE FALSE FALSE publish
+2 {2} FALSE {r1} TRUE 1 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE publish
+3 {1,2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE FALSE FALSE stage
+2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE stage
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
+2 {1,2} TRUE {r1,r2} TRUE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} TRUE 1 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
+3 {3} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
+RUNS
 }
 
 VcfIt() {
