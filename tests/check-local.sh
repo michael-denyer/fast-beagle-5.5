@@ -37,7 +37,7 @@ rsync -a --delete --exclude build --exclude data --exclude .git "$ROOT/" "$LINUX
 echo "linux x86_64 (docker)"
 docker run --rm --platform linux/amd64 -v "$LINUX_DIR":/w -w /w -v "$PLINK2_LINUX":/opt/plink2:ro -e PLINK2=/opt/plink2 \
     -e UV_VERSION="$UV_VERSION" -e UV_LINUX_SHA256="$UV_LINUX_SHA256" eclipse-temurin:21-jdk bash -c '
-  apt-get update >/dev/null 2>&1 && apt-get install -y gcc make libhts-dev tabix patch curl perl rsync python3 >/dev/null 2>&1 \
+  apt-get update >/dev/null 2>&1 && apt-get install -y gcc make libhts-dev tabix patch curl git perl rsync python3 >/dev/null 2>&1 \
     || { echo "  FAIL  apt-get"; exit 1; }
   curl -LSf -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz" \
     && echo "$UV_LINUX_SHA256  /tmp/uv.tar.gz" | sha256sum -c >/dev/null && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 \

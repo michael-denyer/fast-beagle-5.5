@@ -12,6 +12,7 @@
 (* short: a read at or past the cut fails with util_exit, as fread does at *)
 (* the end of the file. The caller calls bref3_it_next twice after the     *)
 (* first NULL. Each step is one call or one block read.                    *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 

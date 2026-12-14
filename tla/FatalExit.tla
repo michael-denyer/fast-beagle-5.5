@@ -16,6 +16,10 @@
 (*                                                                         *)
 (* Threads: main, the read-ahead reader (read_windows runs under util_try  *)
 (* on it), and parallel_for workers that enter util_try per parse task.    *)
+(* The block reader's reader thread, which runs fill_batch under util_try  *)
+(* per batch, and its parser thread, whose parse tasks enter util_try per  *)
+(* line, behave as the reader and a worker do.                             *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 CONSTANTS Workers
 

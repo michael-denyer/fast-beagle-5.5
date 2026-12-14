@@ -16,6 +16,7 @@
 (* checks and the zero-variant test exit by themselves. As in              *)
 (* tla/BgenCleanup.tla, the main thread can keep going while exit() runs   *)
 (* on another thread.                                                      *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 

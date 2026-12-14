@@ -5,11 +5,17 @@
 # properties. Downloads this platform's everystate EVERYSTATE_VERSION into data/,
 # checked against its sha256.
 #
-# Usage: tests/check-tla.sh [Spec ...]   (default: every spec in SPECS)
+# A spec with a tla/<Spec>.matrix also runs that matrix's witness runs, each
+# of which must reach the state its reach line names. With TLA_MUTATIONS=1 it
+# also checks that the runs catch every bug in tla/<Spec>.mutations. Both use
+# the runners of agent-formal-verify at FORMAL_VERIFY_COMMIT, which needs git
+# and Python 3.9 or later and is fetched into data/.
+#
+# Usage: [TLA_MUTATIONS=1] tests/check-tla.sh [Spec ...]   (default: every spec in SPECS)
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
+SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish OutputCleanup VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
 [ $# -gt 0 ] || set -- "${SPECS[@]}"
 for spec in "$@"; do
   known=0
@@ -54,6 +60,35 @@ check() {
     echo "PASS $spec $label $(sed -n 's/.* \([0-9,]*\) distinct states found, 0 states left on queue.*/\1/p' "$OUT/everystate.log" | tail -1) distinct states found"
   else
     echo "FAIL $spec $label: $(grep -m1 "^Error:" "$OUT/everystate.log")"; grep -v "^\s*$" "$OUT/everystate.log" | tail -60; fail=1
+  fi
+}
+
+# agent-formal-verify v0.4.32.
+FORMAL_VERIFY_COMMIT=88195a9bf732ccbe23d095c2a6ae5233a519ab5e
+
+# formal_verify_scripts: prints the runners' directory, fetching the pinned
+# commit into data/ when it is not there.
+formal_verify_scripts() {
+  local dir="$ROOT/data/agent-formal-verify-$FORMAL_VERIFY_COMMIT"
+  if [ "$(git -C "$dir" rev-parse HEAD 2> /dev/null)" != "$FORMAL_VERIFY_COMMIT" ]; then
+    rm -rf "$dir" "$dir.part"
+    git init "$dir.part" >&2 \
+      && git -C "$dir.part" fetch --depth 1 https://github.com/michael-denyer/agent-formal-verify "$FORMAL_VERIFY_COMMIT" \
+      && git -C "$dir.part" -c advice.detachedHead=false checkout FETCH_HEAD \
+      && [ "$(git -C "$dir.part" rev-parse HEAD)" = "$FORMAL_VERIFY_COMMIT" ] \
+      && mv "$dir.part" "$dir" || return 1
+  fi
+  echo "$dir/skills/formal-verify/scripts"
+}
+
+# matrix_checks <Spec>: the witness runs of tla/<Spec>.matrix and, with
+# TLA_MUTATIONS=1, the mutations in tla/<Spec>.mutations.
+matrix_checks() {
+  local spec=$1 scripts
+  scripts=$(formal_verify_scripts) || { echo "FAIL fetch agent-formal-verify $FORMAL_VERIFY_COMMIT"; fail=1; return; }
+  TLC_ENGINE=tlc TLC_JAR="$JAR" bash "$scripts/tlc-matrix.sh" "$ROOT/tla/$spec.matrix" witness || fail=1
+  if [ "${TLA_MUTATIONS:-}" = 1 ]; then
+    TLC_ENGINE=tlc TLC_JAR="$JAR" python3 "$scripts/mutate.py" "$ROOT/tla/$spec.mutations" || fail=1
   fi
 }
 
@@ -133,6 +168,68 @@ OutputPublish() {
   N = $n
 EOF
   done
+}
+
+OutputCleanup() {
+  # tla/OutputCleanup.matrix's constant sets, each checked against every property.
+  # N Existed WriteIndex Others OthersExit Signals ErrorBeforePub RenameFails RestoreFails Start
+  while read -r n existed index others exits signals error rename restore start; do
+    check OutputCleanup "n=$n existed=$existed index=$index others=$others exit=$exits signals=$signals error=$error rename=$rename restore=$restore start=$start" \
+      "TypeOK OneCleanup BackupsSurvive OnlyPrivateRemoved ErrorKeepsOld SignalCleans InterruptKeeps NewNotLost ErrorRemovesDir SuccessPublishes RollbackRestores ExitEndsCleanly" \
+      "Terminates" <<EOF
+  N = $n
+  Existed = $existed
+  WriteIndex = $index
+  Others = $others
+  OthersExit = $exits
+  Signals = $signals
+  ErrorBeforePub = $error
+  RenameFails = $rename
+  RestoreFails = $restore
+  Start = "$start"
+EOF
+  done <<'RUNS'
+2 {1,2} FALSE {r1} FALSE 0 FALSE FALSE FALSE stage
+3 {2} TRUE {r1} FALSE 0 FALSE FALSE FALSE write
+3 {1,2,3} TRUE {r1} FALSE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} TRUE 2 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE stage
+2 {1,2} TRUE {r1} FALSE 1 FALSE TRUE FALSE publish
+3 {2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} TRUE 0 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} TRUE 0 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE TRUE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE TRUE publish
+2 {1,2} TRUE {r1} FALSE 0 TRUE TRUE FALSE publish
+3 {2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
+2 {1,2} TRUE {r1,r2} TRUE 1 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 2 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 TRUE FALSE FALSE publish
+2 {2} FALSE {r1} TRUE 0 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE write
+2 {2} FALSE {r1} FALSE 0 FALSE TRUE FALSE publish
+2 {2} FALSE {r1} FALSE 0 FALSE TRUE TRUE publish
+2 {2} FALSE {r1} FALSE 0 FALSE FALSE FALSE publish
+3 {1,2,3} TRUE {r1} FALSE 0 TRUE FALSE FALSE stage
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 2 FALSE FALSE FALSE publish
+2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE stage
+2 {2} FALSE {} FALSE 1 TRUE FALSE FALSE publish
+2 {2} FALSE {r1} TRUE 1 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE publish
+3 {1,2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE FALSE FALSE stage
+2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE stage
+2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
+2 {1,2} TRUE {r1,r2} TRUE 0 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 TRUE FALSE FALSE write
+2 {1,2} TRUE {r1} TRUE 1 FALSE FALSE FALSE publish
+2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
+3 {3} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
+RUNS
+  matrix_checks OutputCleanup
 }
 
 VcfIt() {

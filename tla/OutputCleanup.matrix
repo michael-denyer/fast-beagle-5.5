@@ -1,0 +1,119 @@
+# Matrix for tlc-matrix.sh and mutate.py. Options: Signals, OthersExit,
+# ErrorBeforePub, RenameFails and RestoreFails (which acts only after a
+# rename fails). Start picks where main begins: "stage" (before mkdtemp),
+# "write" (handlers installed, no work file yet) or "publish" (every work
+# file written, BGEN complete). Outputs: 1 is the index, 2 the VCF, 3 the
+# BGEN members.
+#
+# The first section checks the type, one cleanup at a time, property 4, and
+# what an early error, a successful run and a full rollback leave; each later
+# section checks one more documented property, so a run that fails one leaves
+# the others' verdicts standing. A run noted "guards" failed
+# on f87f6af and passes with the fix it names.
+
+spec OutputCleanup.tla
+check INVARIANTS TypeOK OneCleanup BackupsSurvive OnlyPrivateRemoved ErrorRemovesDir SuccessPublishes RollbackRestores ExitEndsCleanly
+# Each reach check names a state the properties depend on and its own run.
+reach HandlerParked | witness-handler-parks
+reach ExitParked | witness-exit-parks
+reach PublishFindsNone | witness-finds-none
+reach PublishFindsDiscarding | witness-finds-discarding
+reach HandlerWaitsForExit | witness-handler-waits-for-exit
+reach RemoveRetries | witness-remove-retries
+reach PublishBacksOff | witness-publish-backs-off
+reach ExitWaitsForClaim | witness-exit-waits-for-claim
+reach HandlerWaitsForClaim | witness-handler-waits-for-claim
+reach ExitLeavesPublication | witness-exit-leaves-publication
+reach RollbackKeepsBackup | witness-rollback-backup
+reach RollbackRearms | witness-rollback-rearms
+reach SignalDuringPublication | witness-interrupts
+reach CleanExit | witness-clean-exit
+# Boundaries: a VCF-only rerun beside an old index, a fresh BGEN beside an old VCF, every output old.
+run boundary stage n=2 old-index | N=2 Existed={1,2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+run boundary write n=3 fresh-bgen | N=3 Existed={2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run boundary publish n=3 all-old | N=3 Existed={1,2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+# A rename fails after a BGEN output with no old file was installed, so the rollback unlinks it (:401).
+run fresh-installed rename n=3 | N=3 Existed={3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+# Each pair of options that act on the cleanup state or the renames, two at most per run.
+run pair signals=2+exit | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run pair signal+error write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run pair signal+error stage | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+run pair signal+rename | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run pair signals=2+rename n=3 | N=3 Existed={2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run pair exit+error | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run pair exit+rename | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run pair exit+restore | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=TRUE Start="publish"
+run pair rename+restore | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=TRUE Start="publish"
+run pair error+rename | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run pair exit write n=3 | N=3 Existed={2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run pair signal+exit others=2 | N=2 Existed={1,2} WriteIndex=TRUE Others={r1,r2} OthersExit=TRUE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+# Reach witnesses, each with only the options its state needs.
+run witness-handler-parks | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-exit-parks | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-finds-none | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-finds-discarding | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-handler-waits-for-exit | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-remove-retries | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run witness-publish-backs-off | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-exit-waits-for-claim | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-handler-waits-for-claim | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-exit-leaves-publication | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-rollback-rearms | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run witness-rollback-backup | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=TRUE Start="publish"
+run witness-interrupts | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run witness-clean-exit | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+
+# Property 1, docs/usage.md:73: an error before publication leaves the old files in place.
+spec OutputCleanup.tla
+check INVARIANTS ErrorKeepsOld
+run keepsold error+signal write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run keepsold error+rename publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run keepsold error stage n=3 | N=3 Existed={1,2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+# guards util_exiting at :363: an exit on another thread just before the claim stops publication.
+run keepsold exit publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+
+# Property 2, docs/usage.md:75: a signal before publication removes the private directory and leaves the old files.
+spec OutputCleanup.tla
+check INVARIANTS SignalCleans
+run cleans-pass signals=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run cleans-pass signal+rename publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+# guards the mask at :285-329: no default action between mkdtemp and the handlers.
+run cleans signal stage | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+# guards remove_work's passes: main creates a work file after the handler unlinked it.
+run cleans signal write | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
+# guards exit()'s DISCARDING claim and mask: a signal during main's own exit cleanup.
+run cleans signal+error publish | N=2 Existed={2} WriteIndex=FALSE Others={} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+# guards the same with exit() on another thread.
+run cleans signal+exit publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+
+# Property 3, docs/usage.md:75: an interrupted publication leaves the new files it had not installed and the old files it set aside.
+spec OutputCleanup.tla
+check INVARIANTS InterruptKeeps
+run keeps-pass signal publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run keeps-pass signals=2+rename n=3 | N=3 Existed={1,2,3} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+# guards exit() leaving PUBLISHING: an exit on another thread, then a signal, during publication.
+run keeps signal+exit publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+
+# docs/usage.md:73: a failed restoration keeps the new files beside the backups.
+spec OutputCleanup.tla
+check INVARIANTS NewNotLost
+run notlost-pass signals=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run notlost-pass signal+rename | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+# guards exit() leaving PUBLISHING: an exit on another thread while main's renames continue.
+run notlost exit publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+# guards :407: install and restore both fail, and the work files stay.
+run notlost rename+restore publish | N=2 Existed={2} WriteIndex=FALSE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=TRUE Start="publish"
+
+# Property 5: the process always ends. One option per run, and a signal with an exit; RestoreFails needs RenameFails to act.
+spec OutputCleanup.tla
+check PROPERTIES Terminates
+run ends clean stage | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+run ends signal stage | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="stage"
+run ends signals=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=2 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run ends exit write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run ends exit others=2 publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1,r2} OthersExit=TRUE Signals=0 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run ends error write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run ends signal+exit publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=TRUE Signals=1 ErrorBeforePub=FALSE RenameFails=FALSE RestoreFails=FALSE Start="publish"
+run ends signal+error write | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=1 ErrorBeforePub=TRUE RenameFails=FALSE RestoreFails=FALSE Start="write"
+run ends rename publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=FALSE Start="publish"
+run ends rename+restore publish | N=2 Existed={1,2} WriteIndex=TRUE Others={r1} OthersExit=FALSE Signals=0 ErrorBeforePub=FALSE RenameFails=TRUE RestoreFails=TRUE Start="publish"

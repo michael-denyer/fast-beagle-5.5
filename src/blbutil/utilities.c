@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 static FILE *exit_log;
-static atomic_flag exiting = ATOMIC_FLAG_INIT;
+static atomic_bool exiting;
 
 /* Thread-local util_try frames, and the message util_exit passes back. */
 #define UTIL_TRY_MAX_DEPTH 8
@@ -67,7 +67,7 @@ void util_exit(const char *fmt, ...) {
             longjmp(f->env, 1);
         }
     }
-    if (atomic_flag_test_and_set(&exiting)) {
+    if (atomic_exchange(&exiting, true)) {
         for (;;) pause();
     }
     fflush(stdout);   /* progress lines first, as Java's autoflushed System.out */
@@ -84,6 +84,10 @@ void util_exit(const char *fmt, ...) {
     va_end(ap2);
     va_end(ap);
     exit(1);
+}
+
+bool util_exiting(void) {
+    return atomic_load(&exiting);
 }
 
 void util_oom(void) {

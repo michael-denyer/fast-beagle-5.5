@@ -7,6 +7,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -144,7 +146,8 @@ const char *run_outputs_work_path(const run_outputs *out, run_output_file file) 
 enum {
     CLEANUP_NONE,
     CLEANUP_ARMED,
-    CLEANUP_DISCARDING, /* a signal handler is removing the work files, then ends the process */
+    CLEANUP_DISCARDING, /* a signal handler or exit() is removing the work files */
+    CLEANUP_CLAIMING,   /* main is deciding whether to publish */
     CLEANUP_PUBLISHING  /* a work file can hold the only copy of a new output */
 };
 static struct {
@@ -152,45 +155,76 @@ static struct {
     char *dir, *work[RUN_OUTPUT_COUNT];
 } cleanup;
 
-static void remove_work(void) {
-    for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
-        if (cleanup.work[f]) unlink(cleanup.work[f]);
-    }
-    rmdir(cleanup.dir);
+/* Interrupts that end a batch job. */
+static const int signals[] = {SIGHUP, SIGINT, SIGTERM};
+#define N_SIGNALS (sizeof signals / sizeof *signals)
+
+static void interrupts(sigset_t *set) {
+    sigemptyset(set);
+    for (size_t j = 0; j < N_SIGNALS; ++j) sigaddset(set, signals[j]);
 }
 
-_Noreturn static void await_discarding_handler(void) {
+/* Main may create a work file while a handler on another thread removes them.
+ * It creates each at most once, so the passes end. */
+static void remove_work(void) {
+    for (int pass = 0; pass <= RUN_OUTPUT_COUNT; ++pass) {
+        for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
+            if (cleanup.work[f]) unlink(cleanup.work[f]);
+        }
+        if (rmdir(cleanup.dir) == 0 || (errno != ENOTEMPTY && errno != EEXIST)) return;
+    }
+}
+
+/* A signal handler or exit() ends the process. */
+_Noreturn static void await_end(void) {
     for (;;) pause();
 }
 
+/* exit() takes the work files only from the armed state, waiting while main
+ * decides whether to publish: once publication starts they stay, as an
+ * interrupted publication leaves them. A handler that finds them taken waits
+ * for NONE, so none may run on this thread meanwhile. */
 static void discard_work(void) {
-    int state = atomic_load(&cleanup.state);
-    do {
-        if (state == CLEANUP_NONE) return;
-        if (state == CLEANUP_DISCARDING) await_discarding_handler();
-    } while (!atomic_compare_exchange_weak(&cleanup.state, &state, CLEANUP_NONE));
-    remove_work();
+    sigset_t set, mask;
+    interrupts(&set);
+    pthread_sigmask(SIG_BLOCK, &set, &mask);
+    int state = CLEANUP_ARMED;
+    while (!atomic_compare_exchange_strong(&cleanup.state, &state, CLEANUP_DISCARDING) && state == CLEANUP_CLAIMING) {
+        poll(NULL, 0, 1);
+        state = CLEANUP_ARMED;
+    }
+    if (state == CLEANUP_ARMED) {
+        remove_work();
+        atomic_store(&cleanup.state, CLEANUP_NONE);
+    } else if (state == CLEANUP_DISCARDING) {
+        await_end();
+    }
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
 }
 
-/* Async-signal-safe. */
+/* Async-signal-safe. A handler that finds the files taken, or main deciding,
+ * waits: another handler ends the process, exit() stores NONE, and main
+ * publishes or gives the files back. */
 static void discard_on_signal(int sig) {
     int state = CLEANUP_ARMED;
-    if (atomic_compare_exchange_strong(&cleanup.state, &state, CLEANUP_DISCARDING)) remove_work();
-    else if (state == CLEANUP_DISCARDING) await_discarding_handler();
+    while (!atomic_compare_exchange_strong(&cleanup.state, &state, CLEANUP_DISCARDING)
+            && (state == CLEANUP_DISCARDING || state == CLEANUP_CLAIMING)) {
+        poll(NULL, 0, 1);
+        state = CLEANUP_ARMED;
+    }
+    if (state == CLEANUP_ARMED) remove_work();
     signal(sig, SIG_DFL);
     raise(sig);  /* delivered with the default action once the handler returns */
 }
 
-/* Interrupts that end a batch job. Keep an inherited SIG_IGN, as from nohup. */
+/* Keep an inherited SIG_IGN, as from nohup. */
 static void discard_on_interrupt(void) {
-    static const int signals[] = {SIGHUP, SIGINT, SIGTERM};
-    size_t n = sizeof signals / sizeof *signals;
+    size_t n = N_SIGNALS;
     struct sigaction act;
     memset(&act, 0, sizeof act);
     act.sa_handler = discard_on_signal;
-    sigemptyset(&act.sa_mask);
     /* Not interrupted by another of these on its own thread. */
-    for (size_t j = 0; j < n; ++j) sigaddset(&act.sa_mask, signals[j]);
+    interrupts(&act.sa_mask);
     for (size_t j = 0; j < n; ++j) {
         struct sigaction old;
         if (sigaction(signals[j], NULL, &old) == 0 && old.sa_handler != SIG_IGN)
@@ -244,6 +278,11 @@ void run_outputs_stage(run_outputs *out, const par *p) {
     size_t len = strlen(p->out) + sizeof ".tmp.XXXXXX";
     out->staging_dir = util_malloc(len);
     snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
+    /* Main is the only thread: until the handlers are in place, hold back an
+     * interrupt that would leave the directory. */
+    sigset_t set, mask;
+    interrupts(&set);
+    pthread_sigmask(SIG_BLOCK, &set, &mask);
     if (!mkdtemp(out->staging_dir)) {
         if (errno != EACCES && errno != EPERM) util_exit("Error staging %s: %s", p->out, strerror(errno));
         /* Direct writes recreate the index and create any missing output after
@@ -261,6 +300,7 @@ void run_outputs_stage(run_outputs *out, const par *p) {
         }
         free(out->staging_dir);
         out->staging_dir = NULL;
+        pthread_sigmask(SIG_SETMASK, &mask, NULL);
         return;
     }
     cleanup.dir = util_strndup(out->staging_dir, len);
@@ -286,6 +326,7 @@ void run_outputs_stage(run_outputs *out, const par *p) {
         if (r->existed) r->backup = staged_path(out->staging_dir, "old", f);
     }
     discard_on_interrupt();
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
 }
 
 /* Verify all destinations before moving any of them. Move the old index
@@ -310,10 +351,20 @@ void run_outputs_publish(run_outputs *out) {
     }
     static const run_output_file order[] = {RUN_OUTPUT_TBI, RUN_OUTPUT_VCF, RUN_OUTPUT_BGEN,
             RUN_OUTPUT_INFO, RUN_OUTPUT_SAMPLE};
-    /* Only a signal handler takes the work files from the armed state. */
+    /* A handler or exit() takes the work files from the armed state, and waits
+     * while main holds the claim, so main holds back interrupts until it
+     * decides. After an error reported on another thread, main gives the files
+     * back and moves nothing. */
+    sigset_t set, mask;
+    interrupts(&set);
+    pthread_sigmask(SIG_BLOCK, &set, &mask);
     int armed = CLEANUP_ARMED;
-    if (!atomic_compare_exchange_strong(&cleanup.state, &armed, CLEANUP_PUBLISHING)) await_discarding_handler();
-    bool saved[RUN_OUTPUT_COUNT] = {false}, installed[RUN_OUTPUT_COUNT] = {false};
+    bool claimed = atomic_compare_exchange_strong(&cleanup.state, &armed, CLEANUP_CLAIMING);
+    bool publish = claimed && !util_exiting();
+    if (claimed) atomic_store(&cleanup.state, publish ? CLEANUP_PUBLISHING : CLEANUP_ARMED);
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+    if (!publish) await_end();
+    bool saved[RUN_OUTPUT_COUNT] = {false}, installed[RUN_OUTPUT_COUNT] = {false}, restored = true;
     int n = (int)(sizeof order / sizeof *order);
     int f = RUN_OUTPUT_TBI;
     for (int j = 0; j < n; ++j) {
@@ -335,19 +386,25 @@ void run_outputs_publish(run_outputs *out) {
         if (saved[j] && unlink(out->files[j].backup) != 0)
             util_exit("Error removing previous output %s", out->files[j].backup);
     }
-    discard_work();
+    atomic_store(&cleanup.state, CLEANUP_NONE);
+    remove_work();
     return;
 
 rollback:
     for (int j = n - 1; j >= 0; --j) {
         int k = order[j];
         if (saved[k]) {
-            if (rename(out->files[k].backup, out->paths[k]) != 0)
+            if (rename(out->files[k].backup, out->paths[k]) != 0) {
                 fprintf(stderr, "Previous output preserved at %s\n", out->files[k].backup);
+                restored = false;
+            }
         } else if (installed[k] && unlink(out->paths[k]) != 0) {
             fprintf(stderr, "Could not remove new output %s\n", out->paths[k]);
         }
     }
+    /* With every old file back, exit() discards the work files as before
+     * publication. Otherwise they stay beside the backups. */
+    if (restored) atomic_store(&cleanup.state, CLEANUP_ARMED);
     util_exit("Error replacing %s", out->paths[f]);
 }
 
@@ -424,7 +481,6 @@ FILE *run_outputs_open_trace(const run_outputs *out, const char *path, const cha
 }
 
 void run_outputs_free(run_outputs *out) {
-    if (out->staging_dir) discard_work();
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
         free(out->files[f].work);
         free(out->files[f].backup);

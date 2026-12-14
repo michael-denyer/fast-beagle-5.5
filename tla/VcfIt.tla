@@ -13,6 +13,7 @@
 (* line whose following read fails (FailAt, 0 for none). Reading line 1    *)
 (* happens in vcf_it_open, outside util_try, and is not modeled. Each step *)
 (* is one line read or one record taken.                                   *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 

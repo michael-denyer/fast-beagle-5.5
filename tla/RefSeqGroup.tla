@@ -20,6 +20,7 @@
 (* indices are modeled up to renaming: hapSeq names each sequence by its   *)
 (* smallest haplotype. Each step is one record read, one flush decision,   *)
 (* one add, or one call.                                                   *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 

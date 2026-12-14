@@ -26,7 +26,9 @@ jobs:
   # picks from its changed files, and no checks when that tier is none (every
   # changed file is documentation). The nightly run uses the full tier with random
   # fuzz examples, and is skipped when main has not moved since its last
-  # success. Manual runs use the full tier.
+  # success. Manual runs use the full tier. The TLA+ mutations check the
+  # models rather than the code, so they run on a pull request that changes
+  # tla/ or tests/check-tla.sh, and on manual runs.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -37,6 +39,7 @@ jobs:
       run: ${{ steps.plan.outputs.run }}
       tier: ${{ steps.plan.outputs.tier }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
+      mutations: ${{ steps.plan.outputs.mutations }}
       groups: ${{ steps.plan.outputs.groups }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -51,12 +54,16 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -o pipefail
-          run=true tier=c fuzz=fixed
+          run=true tier=c fuzz=fixed mutations=false
           case $EVENT in
             pull_request)
-              tier=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' | tests/gate-tier.sh)
-              if [ "$tier" = none ]; then run=false; fi ;;
-            workflow_dispatch) tier=full fuzz=random ;;
+              files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
+              tier=$(if [ -n "$files" ]; then printf '%s\n' "$files"; fi | tests/gate-tier.sh)
+              if [ "$tier" = none ]; then run=false; fi
+              while IFS= read -r f; do
+                case $f in tla/* | tests/check-tla.sh) mutations=true ;; esac
+              done <<< "$files" ;;
+            workflow_dispatch) tier=full fuzz=random mutations=true ;;
             schedule)
               tier=full fuzz=random
               last=$(gh api "repos/$REPO/actions/workflows/gate.yml/runs?branch=main&event=schedule&status=success&per_page=1" \
@@ -69,8 +76,8 @@ jobs:
           [ "$plan_tier" != none ] || plan_tier=full
           groups=$(GATE_LIST_GROUPS=1 GATE_TIER="$plan_tier" tests/gate-steps.sh . \
                    | jq -Rsc 'split("\n") | map(select(length > 0))')
-          echo "run=$run tier=$tier fuzz=$fuzz groups=$groups"
-          { echo "run=$run"; echo "tier=$tier"; echo "fuzz=$fuzz"; echo "groups=$groups"; } >> "$GITHUB_OUTPUT"
+          echo "run=$run tier=$tier fuzz=$fuzz mutations=$mutations groups=$groups"
+          { echo "run=$run"; echo "tier=$tier"; echo "fuzz=$fuzz"; echo "mutations=$mutations"; echo "groups=$groups"; } >> "$GITHUB_OUTPUT"
 
   # One job per runner and check group of tests/gate-steps.sh; the setup
   # checks (the fixtures and the C build) run in every job. The cases check
@@ -142,6 +149,8 @@ jobs:
           GATE_TIER: ${{ needs.plan.outputs.tier }}
           GATE_GROUP: ${{ matrix.group }}
           GATE_FUZZ: ${{ needs.plan.outputs.fuzz }}
+          # The mutations take minutes and give the same verdict on both runners.
+          TLA_MUTATIONS: ${{ needs.plan.outputs.mutations == 'true' && runner.os == 'Linux' && '1' || '' }}
         run: PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh .
       - name: Tail of every check log
         if: failure()

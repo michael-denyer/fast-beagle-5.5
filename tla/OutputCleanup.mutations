@@ -1,0 +1,158 @@
+# Mutations for mutate.py. Each one swaps a piece of OutputCleanup.tla for a
+# plausible bug and names the one check that must fail on it. The text after
+# `- ` must occur exactly once in the spec; `+ ` lines replace it.
+#
+# The fix replays put back the code each fix replaced: two from f87f6af and
+# eight from the change that adds this model.
+
+mutation f87f6af (a): publish renames with the state left ARMED, so a signal during publication runs the discard
+detects InterruptKeeps
+- /\ state' = PUBLISHING /\ mphase' = "pub"
++ /\ state' = ARMED /\ mphase' = "pub"
+
+mutation f87f6af (b): a second handler that finds the cleanup taken raises instead of waiting
+detects SignalCleans
+- /\ proc = "running" /\ hpc[t] = "cas" /\ state \in {DISCARDING, CLAIMING}
+-     /\ hpc' = [hpc EXCEPT ![t] = "hwait"]
++ /\ proc = "running" /\ hpc[t] = "cas" /\ state \in {DISCARDING, CLAIMING}
++     /\ hpc' = [hpc EXCEPT ![t] = IF state = DISCARDING THEN "raise" ELSE "hwait"]
+
+mutation stage mask: an interrupt between mkdtemp and the handlers takes the default action
+detects SignalCleans
+- \/ \E o \in Others : OtherExit(o)
++ \/ \E o \in Others : OtherExit(o)
++     \/ (proc = "running" /\ pending > 0 /\ ~handlers /\ proc' = "signal" /\ pending' = pending - 1
++         /\ UNCHANGED <<state, exiting, handlers, finished, disk, threads, records, mphase, errEarly>>)
+
+mutation exit claim: exit()'s discard_work stores NONE before removing, so a handler on another thread raises mid-cleanup
+detects SignalCleans
+- /\ state' = DISCARDING
+-               /\ pc' = [pc EXCEPT ![t] = "drm"]
++ /\ state' = NONE
++               /\ pc' = [pc EXCEPT ![t] = "drm"]
+
+mutation exit mask: exit()'s discard_work leaves the interrupts unblocked, so a handler on its thread waits for itself
+detects Terminates
+- Masked(t) == \/ ctx[t] # "pub" /\ pc[t] \in {"drm", "drmdir", "dwait"}
++ Masked(t) == \/ FALSE
+
+mutation remove passes: remove_work unlinks once and gives up when rmdir finds a file main created meanwhile
+detects SignalCleans
+- Retry(t) == dir /\ ~Empty /\ rp[t] < N
++ Retry(t) == FALSE
+
+mutation exit leaves publication: exit() on another thread takes the work files from PUBLISHING as well
+detects NewNotLost
+- /\ CASE state = ARMED ->
+-               /\ state' = DISCARDING
++ /\ CASE state \in {ARMED, PUBLISHING} ->
++               /\ state' = DISCARDING
+
+mutation rollback re-arm: the rollback re-arms even when an old file stayed in its backup
+detects NewNotLost
+- /\ state' = IF restoreFailed = {} THEN ARMED ELSE state
++ /\ state' = ARMED
+
+mutation exiting check: publication ignores an exit that another thread began before the claim
+detects ErrorKeepsOld
+- /\ IF exiting
+-        THEN /\ state' = ARMED /\ seen' = [seen EXCEPT ![Main] = CLAIMING]
++ /\ IF FALSE
++        THEN /\ state' = ARMED /\ seen' = [seen EXCEPT ![Main] = CLAIMING]
+
+mutation claiming: main claims PUBLISHING at once and, finding another thread exiting, keeps it, so exit() leaves the private directory
+detects ErrorRemovesDir
+-        THEN /\ state' = ARMED /\ seen' = [seen EXCEPT ![Main] = CLAIMING]
++        THEN /\ state' = PUBLISHING /\ seen' = [seen EXCEPT ![Main] = CLAIMING]
+
+# Plausible bugs.
+
+mutation the rollback steps one output past the first
+detects TypeOK
+- AfterRestore == IF i = 1 THEN
++ AfterRestore == IF i = 0 THEN
+
+mutation exit()'s discard_work removes the work files without claiming them
+detects OneCleanup
+- /\ state' = DISCARDING
+-               /\ pc' = [pc EXCEPT ![t] = "drm"]
++ /\ UNCHANGED state
++               /\ pc' = [pc EXCEPT ![t] = "drm"]
+
+mutation remove_work unlinks the destination as well as new.*
+detects OnlyPrivateRemoved
+- Unlink(f) == newLoc' = [newLoc EXCEPT ![f] = IF @ = "work" THEN "gone" ELSE @]
++ Unlink(f) == newLoc' = [newLoc EXCEPT ![f] = IF @ \in {"work", "dest"} THEN "gone" ELSE @]
+
+mutation the rollback unlinks a backup it could not rename back
+detects BackupsSurvive
+- /\ restoreFailed' = IF i \in saved THEN restoreFailed \cup {i} ELSE restoreFailed
+-     /\ AfterRestore
+-     /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, saved, installed, mdest, errEarly>>
++ /\ restoreFailed' = IF i \in saved THEN restoreFailed \cup {i} ELSE restoreFailed
++     /\ oldLoc' = [oldLoc EXCEPT ![i] = IF @ = "backup" THEN "gone" ELSE @]
++     /\ AfterRestore
++     /\ UNCHANGED <<process, dir, newLoc, ctx, seen, hpc, ri, rp, saved, installed, mdest, errEarly>>
+
+mutation exit()'s discard_work waits on PUBLISHING as on a handler's DISCARDING
+detects Terminates
+- [] state = DISCARDING ->
++ [] state \in {DISCARDING, PUBLISHING} ->
+
+mutation publish proceeds unless a handler is discarding, so it never parks on NONE
+detects reach:PublishFindsNone
+- /\ Live(Main) /\ pc[Main] = "cas" /\ state = ARMED
+-     /\ state' = CLAIMING
+-     /\ pc' = [pc EXCEPT ![Main] = "excheck"] /\ i' = 1
+-     /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
+- MainPublishAwaits ==
+-     /\ Live(Main) /\ pc[Main] = "cas" /\ state # ARMED
++ /\ Live(Main) /\ pc[Main] = "cas" /\ state # DISCARDING
++     /\ state' = CLAIMING
++     /\ pc' = [pc EXCEPT ![Main] = "excheck"] /\ i' = 1
++     /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
++ MainPublishAwaits ==
++     /\ Live(Main) /\ pc[Main] = "cas" /\ state = DISCARDING
+
+mutation exit()'s discard_work does not wait while main holds CLAIMING, and leaves the files
+detects ErrorRemovesDir
+- /\ Live(t) /\ pc[t] = "dclaim" /\ state # CLAIMING
++ /\ Live(t) /\ pc[t] = "dclaim"
+
+mutation a handler that finds CLAIMING raises instead of waiting for main to decide
+detects SignalCleans
+-     /\ hpc' = [hpc EXCEPT ![t] = "hwait"]
++     /\ hpc' = [hpc EXCEPT ![t] = IF state = CLAIMING THEN "raise" ELSE "hwait"]
+
+mutation main leaves the interrupts unblocked while it holds CLAIMING, so a handler on main waits for main
+detects Terminates
+-              \/ t = Main /\ pc[t] = "excheck"
++              \/ FALSE
+
+# From the property review.
+
+mutation the rollback leaves a new file installed where no old one existed (:401)
+detects RollbackRestores
+- [] i \notin saved /\ i \in installed ->
+-               /\ newLoc' = [newLoc EXCEPT ![i] = "gone"]
+-               /\ mdest' = [mdest EXCEPT ![i] = "none"]
+-               /\ UNCHANGED oldLoc
++ [] i \notin saved /\ i \in installed ->
++               /\ UNCHANGED <<oldLoc, newLoc, mdest>>
+
+mutation publication leaves every backup after success (:385-388 do nothing)
+detects SuccessPublishes
+- /\ oldLoc' = IF i \in saved THEN [oldLoc EXCEPT ![i] = "gone"] ELSE oldLoc
++ /\ UNCHANGED oldLoc
+
+mutation publication skips remove_work after success (:390), leaving the private directory
+detects SuccessPublishes
+- /\ pc' = [pc EXCEPT ![Main] = "drm"] /\ ctx' = [ctx EXCEPT ![Main] = "pub"]
++ /\ pc' = [pc EXCEPT ![Main] = "join"] /\ ctx' = [ctx EXCEPT ![Main] = "pub"]
+
+mutation exit()'s discard_work returns instead of await_end when a handler is discarding (:199-200)
+detects ExitEndsCleanly
+- [] state = DISCARDING ->
+-               /\ pc' = [pc EXCEPT ![t] = "dwait"] /\ UNCHANGED <<state, proc, ri, rp>>
++ [] state = DISCARDING ->
++               /\ proc' = ctx[t] /\ UNCHANGED <<state, pc, ri, rp>>

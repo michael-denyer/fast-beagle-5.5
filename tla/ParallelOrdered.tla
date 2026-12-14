@@ -8,6 +8,7 @@
 (* the thread to a wait set, and only a signal, a broadcast or a spurious  *)
 (* wakeup takes it out, so a lost wakeup shows up as a liveness violation  *)
 (* (a spurious wakeup is always possible, so never as a TLC deadlock).     *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
