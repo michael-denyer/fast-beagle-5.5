@@ -1,8 +1,8 @@
 #!/bin/bash
-# Model-checks the TLA+ specs in tla/ with TLC over a matrix of constants.
-# docs/testing.md says what each spec models. Each run checks the spec's
-# invariants, no deadlock, and its liveness properties. Needs Java; downloads
-# tla2tools.jar TLA_VERSION into data/, checked against TLA_SHA256.
+# Model-checks the TLA+ specs in tla/ with everystate, a TLC-compatible model
+# checker, over a matrix of constants. docs/testing.md says what each spec
+# models. Each run checks the spec's invariants, no deadlock, and its liveness
+# properties. Needs cargo; builds everystate EVERYSTATE_REV into data/.
 #
 # Usage: tests/check-tla.sh [Spec ...]   (default: every spec in SPECS)
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
@@ -15,43 +15,33 @@ for spec in "$@"; do
   for s in "${SPECS[@]}"; do [ "$s" != "$spec" ] || known=1; done
   [ $known = 1 ] || { echo "FAIL unknown spec $spec"; exit 1; }
 done
-TLA_VERSION=v1.7.4
-TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
-JAR="$ROOT/data/tla2tools-$TLA_VERSION.jar"
-SHA=$(command -v sha256sum || echo "shasum -a 256")
-# As in tests/fetch-fixtures.sh: run java rather than look for it.
-java -version > /dev/null 2>&1 || {
-  echo "FAIL java cannot run, and TLC needs it: put a JDK first on PATH" >&2
-  exit 1
-}
-
-mkdir -p "$ROOT/data"
-if [ ! -f "$JAR" ]; then
-  curl -LSf -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar" \
-    || { echo "FAIL download tla2tools.jar $TLA_VERSION"; exit 1; }
-  mv "$JAR.part" "$JAR"
+# A pinned commit, not a release: v0.4.11, the latest, runs LineReader for over
+# 35 minutes (https://github.com/mattzcarey/everystate/issues/228).
+EVERYSTATE_REV=7e6d3fddca3144fac4e0d148977e903045fad5dd
+ES_ROOT="$ROOT/data/everystate-$EVERYSTATE_REV"
+ES="$ES_ROOT/bin/everystate"
+if [ ! -x "$ES" ]; then
+  command -v cargo > /dev/null || { echo "FAIL cargo not found, and building everystate needs it: install Rust from https://rustup.rs"; exit 1; }
+  cargo install --locked --git https://github.com/mattzcarey/everystate --rev "$EVERYSTATE_REV" \
+      --root "$ES_ROOT" everystate \
+    || { echo "FAIL build everystate $EVERYSTATE_REV"; exit 1; }
 fi
-got=$($SHA "$JAR" | cut -d' ' -f1)
-[ "$got" = "$TLA_SHA256" ] || { echo "FAIL $JAR has sha256 $got, want $TLA_SHA256"; exit 1; }
 
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 fail=0
-run=0
 
 # check <Spec> <label> <invariants> <properties> <<< "<constant assignments>":
-# one TLC run of tla/<Spec>.tla.
+# one everystate run of tla/<Spec>.tla.
 check() {
   local spec=$1 label=$2
-  run=$((run + 1))
   { echo "CONSTANTS"; cat; echo "SPECIFICATION Spec"; echo "INVARIANTS $3"; echo "PROPERTIES $4"; } > "$OUT/MC.cfg"
   cp "$ROOT/tla/$spec.tla" "$OUT/"
-  if java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers 4 -metadir "$OUT/states-$run" \
-      -config "$OUT/MC.cfg" "$OUT/$spec.tla" > "$OUT/tlc.log" 2>&1 \
-      && grep -q "No error has been found" "$OUT/tlc.log"; then
-    echo "PASS $spec $label $(sed -n 's/.* \([0-9,]*\) distinct states found, 0 states left on queue.*/\1/p' "$OUT/tlc.log" | tail -1) distinct states found"
+  if "$ES" -workers 4 -config "$OUT/MC.cfg" "$OUT/$spec.tla" > "$OUT/everystate.log" 2>&1 \
+      && grep -q "No error has been found" "$OUT/everystate.log"; then
+    echo "PASS $spec $label $(sed -n 's/.* \([0-9,]*\) distinct states found, 0 states left on queue.*/\1/p' "$OUT/everystate.log" | tail -1) distinct states found"
   else
-    echo "FAIL $spec $label: $(grep -m1 "^Error:" "$OUT/tlc.log")"; grep -v "^\s*$" "$OUT/tlc.log" | tail -60; fail=1
+    echo "FAIL $spec $label: $(grep -m1 "^Error:" "$OUT/everystate.log")"; grep -v "^\s*$" "$OUT/everystate.log" | tail -60; fail=1
   fi
 }
 
