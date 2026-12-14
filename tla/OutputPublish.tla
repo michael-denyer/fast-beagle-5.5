@@ -2,6 +2,7 @@
 \* run_outputs_publish on ordinary files. Entry 1 is the index, 2 the VCF,
 \* then BGEN, INFO and sample. A save or install can fail at any point.
 \* Assume exclusive use of the prefix and successful rollback operations.
+\* Source read at f87f6af.
 EXTENDS Naturals
 CONSTANT N
 Files == 1..N

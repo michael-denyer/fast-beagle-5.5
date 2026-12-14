@@ -17,6 +17,7 @@
 (* overlap_markers. A window that check_advances rejects is not made (pc = *)
 (* "stalled"); empty_window_error and Java's empty-window exception end    *)
 (* the chain at pc = "empty".                                              *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 

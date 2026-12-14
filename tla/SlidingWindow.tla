@@ -13,6 +13,7 @@
 (* Both threads wait on the one condition variable changed: a thread with  *)
 (* pc "wait" is in its wait set, and only a broadcast (Wake) or a spurious *)
 (* wakeup takes it out, so a lost wakeup shows up as a liveness violation. *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences
 

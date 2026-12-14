@@ -13,6 +13,7 @@
 (* INT_MAX, which ImpStates uses. Each step is one pass of the             *)
 (* update_head_of_q loop, the retire-or-add decision, the map update, or   *)
 (* one seed or clear.                                                      *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 

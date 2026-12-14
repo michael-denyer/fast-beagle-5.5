@@ -15,6 +15,7 @@
 (* Whether a run of three spans at most 3000 bp is an environment choice   *)
 (* made at the start of each pass, per first het of the run. Each step is  *)
 (* one pass of the masking loop with its mask_run, or one mark.            *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 

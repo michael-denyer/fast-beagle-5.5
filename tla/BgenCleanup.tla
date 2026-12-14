@@ -7,6 +7,7 @@
 (* section under the file's lock, so each is one step here. exit() can     *)
 (* start on any thread at any point (tla/FatalExit.tla) while the others   *)
 (* keep running, so an open or a complete can come after it.               *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 CONSTANTS Members
 

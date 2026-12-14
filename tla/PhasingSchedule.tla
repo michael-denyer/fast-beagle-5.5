@@ -18,6 +18,7 @@
 (* where && never reaches the comparison. Each step is one run of          *)
 (* phase_ls_run_stage1 with the increment after it, the swap-rate test     *)
 (* that follows, or one path choice in phase_window.                       *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences
 

@@ -11,6 +11,7 @@
 (* and its split into chunks. The caller calls line_reader_next until it   *)
 (* has seen the end twice. Each step is one pass of the loop in            *)
 (* line_reader_next_raw, with the skip_lf test as a step of its own.       *)
+(* Source read at f87f6af.                                                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 
