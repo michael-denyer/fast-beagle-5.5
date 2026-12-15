@@ -9,7 +9,7 @@
 (* tla/BgenCleanup.tla, which this spec instantiates rather than restates. *)
 (* Init chooses the mode, each record's chromosome and kind, where windows *)
 (* start, and which windows begin with an overlap record from the          *)
-(* chromosome before (the comment at make_window in                        *)
+(* chromosome before (the comment at take_window in                        *)
 (* src/vcf/sliding_window.c), whose chromosome window_writer_begin_window  *)
 (* then checks. Chromosomes are 1..NChroms in file order; Autosomes are    *)
 (* those plink2 accepts. A util_exit can come at any step (Fail); the      *)

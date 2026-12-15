@@ -122,7 +122,7 @@ HasNew(f) == f > 1 \/ WriteIndex
 Bgen == {f \in Files : f = 3}
 \* Work files in the order main creates them: window_writer.c:265, :268, :507.
 Creates == (IF N = 3 THEN <<3>> ELSE <<>>) \o <<2>> \o (IF WriteIndex THEN <<1>> ELSE <<>>)
-\* remove_work's order, the suffixes order of run_outputs.c:24-26.
+\* remove_work's order, the suffixes order of run_outputs.c:26-28.
 Unlinks == <<2>> \o (IF N = 3 THEN <<3>> ELSE <<>>) \o <<1>>
 StartPc == CASE Start = "stage" -> "mkdtemp"
              [] Start = "write" -> "write"
@@ -627,12 +627,12 @@ InterruptKeeps ==
 \* a backup.
 NewNotLost == Ended => \A f \in Files : HasNew(f) /\ oldLoc[f] = "backup" => newLoc[f] \in {"work", "dest"}
 
-\* run_outputs.c:141-142 "Only private files may be removed on exit." Each
+\* run_outputs.c:143-144 "Only private files may be removed on exit." Each
 \* destination holds what main's own renames and rollback left there.
 Dest(f) == CASE oldLoc[f] = "dest" -> "old" [] newLoc[f] = "dest" -> "new" [] OTHER -> "none"
 OnlyPrivateRemoved == Ended => \A f \in Files : Dest(f) = mdest[f]
 
-\* run_outputs.c:142 "Backups survive a failed rollback."
+\* run_outputs.c:144 "Backups survive a failed rollback."
 BackupsSurvive == Ended => \A f \in restoreFailed : oldLoc[f] = "backup"
 
 \* An error before publication also removes the private directory, unless a
