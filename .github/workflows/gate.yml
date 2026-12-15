@@ -106,7 +106,17 @@ jobs:
             group: java-source
           - runner: ubuntu-24.04
             group: tsan
-    runs-on: ${{ matrix.runner }}
+    # The repository variable MACOS_RUNNER, a JSON runs-on value, moves the
+    # macOS jobs off macos-latest when GitHub's macOS runners are short (see
+    # docs/testing.md). It moves pushes, nightly and manual runs, and pull
+    # requests that the owner opens from a branch of this repository. Every
+    # other pull request, from a fork or from Dependabot, stays on macos-latest.
+    runs-on: >-
+      ${{ matrix.runner == 'macos-latest' && vars.MACOS_RUNNER != '' && (
+      contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) ||
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner) &&
+      fromJSON(vars.MACOS_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
