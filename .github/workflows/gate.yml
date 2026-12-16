@@ -86,7 +86,9 @@ jobs:
   # groups run Java alone against recorded hashes that do not depend on the
   # runner, so they run on Linux only too, which keeps the macOS jobs within
   # the five that run at once. ThreadSanitizer runs on macOS only (see
-  # tests/check-tsan.sh).
+  # tests/check-tsan.sh). The nightly run has no macOS jobs. When GitHub could
+  # not start one, the unattended run failed, and with no pass to skip on, the
+  # next nightly ran the whole full tier again.
   check:
     name: check (${{ matrix.runner }}, ${{ matrix.group }})
     needs: plan
@@ -95,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, ubuntu-24.04]
+        runner: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04"]') }}
         group: ${{ fromJSON(needs.plan.outputs.groups) }}
         exclude:
           - runner: macos-latest
