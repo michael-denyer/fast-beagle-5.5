@@ -11,8 +11,8 @@ The bioconda package `fast-beagle` builds from the source tarball with the recip
 
 ## Cut a release
 
-1. Merge every change for the release into `main`, with the gate passing.
-2. As a repository administrator, tag the `main` commit `v5.5.<n>` and push the protected tag. The release workflow fails on a malformed or unprotected release tag, on a commit that is not on `main`, and on a commit without a successful `gate` check run.
+1. Merge every change for the release into `main`, with the gate passing. The last pull request sets `version` and `date-released` in `CITATION.cff` and `context.version` in `release/conda/recipe.yaml` to the release's version. The `release-version` prek hook (`release/check-version.sh`) fails when the two versions differ.
+2. As a repository administrator, tag the `main` commit `v5.5.<n>` and push the protected tag. The release workflow fails on a malformed or unprotected release tag, on a tag whose version differs from `CITATION.cff` or the recipe, on a commit that is not on `main`, and on a commit without a successful `gate` check run.
 
    ```bash
    git tag v5.5.1 origin/main
@@ -26,7 +26,8 @@ The bioconda package `fast-beagle` builds from the source tarball with the recip
 
 `.github/workflows/release.yml` runs on a pushed `v5.5.*` tag, on pull requests that change the workflow, `release/` or the `Makefile`, and by hand. Pull requests, including forks, and manual runs build an unsigned installer and upload it as `preview-pkg-macos-arm64`. Branch and PR builds use the version in `release/conda/recipe.yaml`.
 
-- On a tag or a manual run, the `source` job first checks the commit against the GitHub API. The commit must be on `main`, so the compare of `main` with the commit reports `identical` or `behind`, and it must have a `gate` check run that succeeded. Otherwise the job fails and nothing builds. A manual run takes the check so that it can be tried without pushing a tag.
+- On a tag, the `source` job first runs `release/check-version.sh` with the tag's version, which fails unless `CITATION.cff` and `release/conda/recipe.yaml` both name it.
+- On a tag or a manual run, the `source` job checks the commit against the GitHub API. The commit must be on `main`, so the compare of `main` with the commit reports `identical` or `behind`, and it must have a `gate` check run that succeeded. Otherwise the job fails and nothing builds. A manual run takes the check so that it can be tried without pushing a tag.
 - The `source` job makes the tarball with `git archive`, with every path under `fast-beagle-<version>/`. It fills in the recipe's version and sha256 from the tarball. Every other job builds from this tarball.
 - The `conda` jobs build the recipe with rattler-build on `linux-64`, `linux-aarch64` and `osx-arm64`, from conda-forge and bioconda, as bioconda does. The build uses conda's compilers and its `CFLAGS` (`-O3` on `linux-aarch64`), and the Makefile appends its fixed floating-point flags after them. The Makefile's `-Werror` applies, so a warning from conda's compilers fails the build. rattler-build runs the recipe's test, a phasing run on `small.vcf`. The job then installs the package into a new environment and runs `tests/check-oracle.sh` on the installed `fast-beagle`, so every oracle case must match its hash at 1, 2 and 18 threads.
 - The `binaries` jobs run `release/build-static.sh`. It builds htslib 1.24, the version that bioconda packages, from its checksum-verified release tarball, without libcurl, GCS and S3 support, plugins, bzip2 and lzma. It builds htslib against libdeflate 1.25, also from its checksum-verified release tarball, so that BGZF compression and decompression use libdeflate rather than zlib. It links htslib and libdeflate statically and fails if the binary loads a shared htslib or libdeflate. The package holds libdeflate's license as `LICENSE.libdeflate`. The Linux binaries build in `manylinux_2_28` containers pinned by digest, so they need glibc 2.28 or later, and run on the runner itself for the check. Each job runs `tests/check-oracle.sh` on the binary unpacked from its package.

@@ -50,3 +50,11 @@ repos:
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
     hooks:
       - id: gitleaks
+  - repo: local
+    hooks:
+      - id: release-version
+        name: CITATION.cff and the conda recipe name one version
+        entry: release/check-version.sh
+        language: script
+        files: ^(CITATION\.cff|release/conda/recipe\.yaml|release/check-version\.sh)$
+        pass_filenames: false

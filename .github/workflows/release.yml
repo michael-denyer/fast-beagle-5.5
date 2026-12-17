@@ -68,6 +68,11 @@ jobs:
             version=$(sed -n 's/^  version: "\(.*\)"$/\1/p' release/conda/recipe.yaml)
           fi
           echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+      - name: CITATION.cff and the recipe name the tag's version
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: release/check-version.sh "$VERSION"
       - name: The commit is on main and passed the gate
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
