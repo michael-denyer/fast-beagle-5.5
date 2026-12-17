@@ -11,9 +11,9 @@
 ![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23048101.svg)](https://doi.org/10.5281/zenodo.23048101)
 
-**1.5× to over 3× faster, with over 2× less CPU time and up to 3.5× less memory than Java Beagle 5.5**, and byte-identical output. The gain grows with scale, from a 321-sample public benchmark to a production imputation of about 100,000 samples. [Performance](docs/perf-baseline.md) has every run.
+**1.5× to over 3× faster, with over 2× less CPU time and up to 3.5× less memory than Java Beagle 5.5**, and byte-identical output apart from one VCF format fix. The gain grows with scale, from a 321-sample public benchmark to a production imputation of about 100,000 samples. [Performance](docs/perf-baseline.md) has every run.
 
-fast-beagle is a standalone C port of [Beagle 5.5](https://faculty.washington.edu/browning/beagle/beagle.html) (27Feb25), the genotype phasing and imputation tool. Its output is byte-identical to the Java release run with the same `nthreads=`. It adds BGEN v1.2 output and a tabix index written in the same pass as the VCF.
+fast-beagle is a standalone C port of [Beagle 5.5](https://faculty.washington.edu/browning/beagle/beagle.html) (27Feb25), the genotype phasing and imputation tool. Its output is byte-identical to the Java release run with the same `nthreads=`, apart from one [VCF format fix](docs/beagle-divergences.md#markers-with-no-alt-allele). It adds BGEN v1.2 output and a tabix index written in the same pass as the VCF.
 
 This repository is the Beagle 5.5 edition of fast-beagle. [fast-beagle-5.4](https://github.com/michael-denyer/fast-beagle-5.4) is the Beagle 5.4 (29Oct24) edition. Each edition writes the output of its own Beagle release, and Beagle 5.4 and 5.5 phase differently. Use the edition that matches the Beagle version whose output you need.
 

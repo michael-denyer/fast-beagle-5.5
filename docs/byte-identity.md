@@ -1,6 +1,6 @@
 # Byte identity with Beagle 5.5
 
-fast-beagle writes the same VCF text as the Java release of Beagle 5.5, `beagle.27Feb25.75f.jar`, when both run with the same arguments, seed and `nthreads=`. The gate proves this on 35 recorded cases at 1, 2 and 18 threads, and compares 20 intermediate trace seams with an instrumented copy of the Java source. It also runs 200 generated inputs and 84 invalid-parameter inputs through both tools. It checks the Java library functions that Beagle calls against a real JVM, and runs every check on macOS arm64 and on Linux x86_64. The proof covers the tested inputs, parameters, thread counts and platforms. The [limits](#limits) section lists what it does not cover.
+fast-beagle writes the same VCF text as the Java release of Beagle 5.5, `beagle.27Feb25.75f.jar`, when both run with the same arguments, seed and `nthreads=`, apart from one format fix listed under [limits](#limits). The gate proves this on 35 recorded cases at 1, 2 and 18 threads, and compares 20 intermediate trace seams with an instrumented copy of the Java source. It also runs 200 generated inputs and 84 invalid-parameter inputs through both tools. It checks the Java library functions that Beagle calls against a real JVM, and runs every check on macOS arm64 and on Linux x86_64. The proof covers the tested inputs, parameters, thread counts and platforms. The [limits](#limits) section lists what it does not cover.
 
 ## What byte-identical means
 
@@ -120,6 +120,7 @@ Floating-point results depend on the order of operations. fast-beagle keeps Java
 
 ## Limits
 
+- fast-beagle prints `.` for the empty DS, AP1 and AP2 subfields of a marker with no ALT allele when `gp=true`, where the jar shifts GP into DS ([markers with no ALT allele](beagle-divergences.md#markers-with-no-alt-allele)). No oracle case or fuzz input has such a marker: the `imp-apgp` fixtures have none, and `tests/check_fuzz.py` draws 2 or 3 alleles per marker. `tests/check_records.py` checks the fixed text.
 - The proof covers the inputs, parameters and thread counts that the checks run. The oracle cases use 100 kb of chromosome 22 with at most 5,068 reference samples. The chr20 imputation runs at realistic scale in the nightly CI run, outside the pre-merge gate, so a change that breaks only at that scale can merge and then fail the next nightly run.
 - Thread counts 1, 2 and 18 are checked on the oracle cases, and 1, 2, 3 and 5 by the fuzzer. Only 2 oracle cases have windows longer than 4 cM, where the thread count changes the output.
 - The chr20 check proves identity for one input at 18 threads. The jar wrote the expected hash on one macOS arm64 machine.

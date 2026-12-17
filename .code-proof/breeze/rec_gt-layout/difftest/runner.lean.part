@@ -1,0 +1,34 @@
+
+/-! ## Native-run check (not the checked file): `#eval` over cases.txt -/
+
+instance (σ : State) (e : Exit) : Decidable (spec.post σ e) := by
+  unfold spec; exact inferInstance
+
+def runCase (ns mask : Int) : String :=
+  let dip : List Int := (List.range ns.toNat).map fun s => (mask / 2 ^ s) % 2
+  let gvals : List (GVar × Int) := [("ns", ns)]
+  let avals : List (GAVar × Array Int) := [("dip", dip.toArray)]
+  let σ := (entryState prog gvals avals).toState
+  let key := s!"[{ns} {mask}] => "
+  match prog.exec 100000 gvals avals with
+  | .done (.ok e, _) =>
+      let e := e.toExit
+      let g := e.state.gv
+      let ok := if decide (spec.post σ e) then 1 else 0
+      let hapeq := if g "hc" = g "nh" then 1 else 0
+      key ++ s!"tabs={g "nTab"} nsamp={g "nSamp"} hapeq={hapeq} ok={ok}"
+  | .done (.error _, _) => key ++ "FAULT"
+  | _ => key ++ "NOFUEL"
+
+def runAll : IO Unit := do
+  let path ← IO.getEnv "DIFFTEST_CASES"
+  let s ← IO.FS.readFile (path.getD "cases.txt")
+  for l in (s.splitOn "\n") do
+    unless l.startsWith "#" || l.isEmpty do
+      match (l.splitOn " ").filterMap String.toInt? with
+      | [ns, mask] => IO.println (runCase ns mask)
+      | _ => IO.println s!"bad case line: {l}"
+
+#eval runAll
+
+end Breeze.FastBeagle.RecGtLayout

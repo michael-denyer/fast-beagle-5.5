@@ -74,6 +74,13 @@ static void put_sep(kstring_t *s, int first) {
     kputc(first ? ':' : ',', s);
 }
 
+/* A marker with no ALT allele has no DS, AP1 or AP2 values. VCF lets only
+ * trailing subfields be dropped, so they print as missing before GP. Beagle
+ * drops them, which shifts GP into DS (docs/beagle-divergences.md). */
+static void put_missing_allele_fields(kstring_t *s, bool ap) {
+    kputs(ap ? ":.:.:." : ":.", s);
+}
+
 /* ImputedRecBuilder.addSampleData for a diploid sample: returns what its
  * fields printed, with a1 and a2 scaled to sum to 1 unless they were
  * certain. */
@@ -115,6 +122,7 @@ static void add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, con
             kputs(ds(a2[a]), s);
         }
     }
+    if (gp && n == 1) put_missing_allele_fields(s, ap);
     if (gp) {
         for (int i2 = 0; i2 < n; ++i2) {
             for (int i1 = 0; i1 <= i2; ++i1) {
@@ -230,6 +238,7 @@ static void hom_ref_fields(kstring_t *fields, bool ap, bool gp) {
             }
         }
         if (gp) {
+            if (n_al == 1) put_missing_allele_fields(s, ap);
             kputc(':', s);
             kputs(ds_vals[100], s);
             for (int i2 = 1; i2 < n_al; ++i2) {

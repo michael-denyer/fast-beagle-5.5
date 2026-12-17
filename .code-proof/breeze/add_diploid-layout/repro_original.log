@@ -1,0 +1,6 @@
+source: 3b892268ebccbf2e8f2a060cdde15383c0a79119, window_writer.c sha256 d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b
+C:    chr7	199000	mmono	A	.	.	PASS	IMP	GT:DS:AP1:AP2:GP	0|0:1	0|0:1	0|0:1
+Java: chr7	199000	mmono	A	.	.	PASS	IMP	GT:DS:AP1:AP2:GP	0|0:1	0|0:1	0|0:1
+C and Java records for mmono: identical bytes
+whole VCF (minus ##filedate): identical
+FORMAT GT:DS:AP1:AP2:GP; 21 of 21 samples put a value in the DS subfield (DS has 0 values for ALT .)
