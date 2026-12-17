@@ -1,6 +1,7 @@
 # Run with prek (or pre-commit): `prek install`, then `prek run --all-files`.
-# Vendored and upstream trees are never linted or rewritten.
-exclude: ^(third_party/|java/src/|data/|build/)
+# Vendored and upstream trees are never linted or rewritten. .code-proof/ holds
+# proof records pinned by freeze hashes and source sha256s, so hooks leave it as run.
+exclude: ^(third_party/|java/src/|data/|build/|\.code-proof/)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # v6.0.0

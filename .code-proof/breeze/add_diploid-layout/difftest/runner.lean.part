@@ -1,0 +1,31 @@
+
+/-! ## Native-run check (not the checked file): `#eval` over cases.txt -/
+
+instance (σ : State) (e : Exit) : Decidable (spec.post σ e) := by
+  unfold spec; exact inferInstance
+
+def runCase (n ap gp cert : Int) : String :=
+  let gvals : List (GVar × Int) := [("n", n), ("ap", ap), ("gp", gp), ("cert", cert)]
+  let σ := (entryState prog gvals []).toState
+  let key := s!"[{n} {ap} {gp} {cert}] => "
+  match prog.exec 100000 gvals [] with
+  | .done (.ok e, _) =>
+      let e := e.toExit
+      let g := e.state.gv
+      let ok := if decide (spec.post σ e) then 1 else 0
+      key ++ s!"col={g "col"} vals={g "cGT" + g "cDS" + g "cAP1" + g "cAP2" + g "cGP"} ok={ok}"
+  | .done (.error _, _) => key ++ "FAULT"
+  | _ => key ++ "NOFUEL"
+
+def runAll : IO Unit := do
+  let path ← IO.getEnv "DIFFTEST_CASES"
+  let s ← IO.FS.readFile (path.getD "cases.txt")
+  for l in (s.splitOn "\n") do
+    unless l.startsWith "#" || l.isEmpty do
+      match (l.splitOn " ").filterMap String.toInt? with
+      | [n, ap, gp, cert] => IO.println (runCase n ap gp cert)
+      | _ => IO.println s!"bad case line: {l}"
+
+#eval runAll
+
+end Breeze.FastBeagle.AddDiploidLayout

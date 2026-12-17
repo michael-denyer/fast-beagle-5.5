@@ -1,0 +1,35 @@
+[0 0] => GT	hap=0	nhaps=0	nsamp=0
+[1 0] => GT	1	hap=1	nhaps=1	nsamp=1
+[1 1] => GT	1|0	hap=2	nhaps=2	nsamp=1
+[2 0] => GT	1	1	hap=2	nhaps=2	nsamp=2
+[2 1] => GT	1|0	1	hap=3	nhaps=3	nsamp=2
+[2 2] => GT	1	1|0	hap=3	nhaps=3	nsamp=2
+[2 3] => GT	1|0	1|0	hap=4	nhaps=4	nsamp=2
+[3 0] => GT	1	1	1	hap=3	nhaps=3	nsamp=3
+[3 1] => GT	1|0	1	1	hap=4	nhaps=4	nsamp=3
+[3 2] => GT	1	1|0	1	hap=4	nhaps=4	nsamp=3
+[3 3] => GT	1|0	1|0	1	hap=5	nhaps=5	nsamp=3
+[3 4] => GT	1	1	1|0	hap=4	nhaps=4	nsamp=3
+[3 5] => GT	1|0	1	1|0	hap=5	nhaps=5	nsamp=3
+[3 6] => GT	1	1|0	1|0	hap=5	nhaps=5	nsamp=3
+[3 7] => GT	1|0	1|0	1|0	hap=6	nhaps=6	nsamp=3
+[4 0] => GT	1	1	1	1	hap=4	nhaps=4	nsamp=4
+[4 1] => GT	1|0	1	1	1	hap=5	nhaps=5	nsamp=4
+[4 2] => GT	1	1|0	1	1	hap=5	nhaps=5	nsamp=4
+[4 3] => GT	1|0	1|0	1	1	hap=6	nhaps=6	nsamp=4
+[4 4] => GT	1	1	1|0	1	hap=5	nhaps=5	nsamp=4
+[4 5] => GT	1|0	1	1|0	1	hap=6	nhaps=6	nsamp=4
+[4 6] => GT	1	1|0	1|0	1	hap=6	nhaps=6	nsamp=4
+[4 7] => GT	1|0	1|0	1|0	1	hap=7	nhaps=7	nsamp=4
+[4 8] => GT	1	1	1	1|0	hap=5	nhaps=5	nsamp=4
+[4 9] => GT	1|0	1	1	1|0	hap=6	nhaps=6	nsamp=4
+[4 10] => GT	1	1|0	1	1|0	hap=6	nhaps=6	nsamp=4
+[4 11] => GT	1|0	1|0	1	1|0	hap=7	nhaps=7	nsamp=4
+[4 12] => GT	1	1	1|0	1|0	hap=6	nhaps=6	nsamp=4
+[4 13] => GT	1|0	1	1|0	1|0	hap=7	nhaps=7	nsamp=4
+[4 14] => GT	1	1|0	1|0	1|0	hap=7	nhaps=7	nsamp=4
+[4 15] => GT	1|0	1|0	1|0	1|0	hap=8	nhaps=8	nsamp=4
+[6 0] => GT	1	1	1	1	1	1	hap=6	nhaps=6	nsamp=6
+[6 63] => GT	1|0	1|0	1|0	1|0	1|0	1|0	hap=12	nhaps=12	nsamp=6
+[6 21] => GT	1|0	1	1|0	1	1|0	1	hap=9	nhaps=9	nsamp=6
+[6 42] => GT	1	1|0	1	1|0	1	1|0	hap=9	nhaps=9	nsamp=6
