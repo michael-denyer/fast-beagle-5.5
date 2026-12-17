@@ -3,3 +3,4 @@
 /data/
 *.class
 .planning/
+/tests/tear/node_modules/

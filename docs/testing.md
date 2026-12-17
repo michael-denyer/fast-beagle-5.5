@@ -232,6 +232,21 @@ The live checks need `PLINK2` naming the pinned plink2 binary, and fail without 
 
 [tla/CompHapTracker.tla](../tla/CompHapTracker.tla) is the composite-haplotype tracker of `src/beagleutil/comp_hap_queue.c` with its array heap, for up to 5 haplotypes and 4 states, with and without the staleness rule. The callers' pattern is the environment: steps that never decrease, seeding only into an empty tracker, and a clear before each target. It checks that the queue never holds more than `max_states` segments and holds exactly `segs[0, size)`, that the heap stays ordered on its stored keys, and that outside seeding the map holds a step exactly for the queued haplotypes. It checks that a stored key never runs ahead of its haplotype's last IBS step, that a retired segment always has the least true step in the queue despite the lazy repair, that observing a tracked haplotype changes no segment, and that `update_head_of_q` returns. Equal keys leave in the order of the C heap, whose sift loops match `java.util.PriorityQueue`.
 
+## Model test the C code with tear
+
+`make check-tear` runs the [tear](https://github.com/anomalyco/tear) model test in `tests/tear/comp_hap_tracker.tear.ts`. Where `tla/CompHapTracker.tla` checks a model of the tracker, this test checks the C code itself. It sends the real `comp_hap_tracker` in `src/beagleutil/comp_hap_queue.c` random sequences of observations and clears, with 6 haplotypes, `max_states=3`, `min_steps=3` and 12 calls per trial, over 200 trials. Steps never decrease and restart at 0 after a clear, as they do in the callers. After each call it checks that:
+
+- a retired segment's haplotype has the least last-observed step of the tracked haplotypes, which only the lazy repair in `update_head_of_q` makes true
+- observing a tracked haplotype moves no segment
+- the tracker holds at most `max_states` segments
+- the queued haplotypes are the ones observed and not retired or cleared since
+
+A failure prints the calls shrunk to the shortest sequence that still fails, and a `replay:` command that reproduces it exactly. Run that command from `tests/tear`.
+
+The test loads `build/tear/libcomp_hap_ffi.dylib` (`.so` on Linux) through `bun:ffi`. Because `bun:ffi` cannot pass or return a struct by value, `tests/tear/comp_hap_ffi.c` wraps the tracker in functions that take and return integers. The check needs Node.js 18 or later, npm and [Bun](https://bun.sh) on `PATH`. It installs `@anomaly/tear` 0.4.0 from `tests/tear/package-lock.json` with install scripts off. The pre-merge gate and CI do not run it.
+
+The package ships tear's agent skill, which explains how to write and replay tear tests, at `tests/tear/node_modules/@anomaly/tear/skills/tear/SKILL.md`.
+
 ## Lock check
 
 `tests/check_lock_exit.py` reads the C source in `src/` and fails when a function calls anything that can reach `util_exit` while it holds a pthread mutex. Inside `util_try` that call would longjmp past the unlock. A failure names the call, the mutex and the chain of calls that reaches `util_exit`:
