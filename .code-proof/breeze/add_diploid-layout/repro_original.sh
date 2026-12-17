@@ -2,7 +2,7 @@
 # Original-project reproduction: the unchanged fast-beagle build (make build/beagle)
 # and upstream Beagle 5.5 compiled from the repo's java/src, both run on the repo's
 # window-stall fixture with one reference-only marker whose ALT is "." (n = 1)
-# added at chr7:199000, gp=true ap=true. Scratch output only, under /tmp/breeze-scratch.
+# added at chr7:199000, gp=true ap=true. Scratch output only, in a mktemp -d directory.
 # Exit 42 when the C output's sample column for that marker carries a value in the
 # DS subfield though DS has no values (n - 1 = 0): the claimed violation.
 # Exit 0 when it does not; other exits are harness errors.
@@ -10,8 +10,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 fix="$repo/tests/fuzz-regressions/window-stall"
-mkdir -p /tmp/breeze-scratch
-tmp=$(mktemp -d /tmp/breeze-scratch/repro.XXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/repro.XXXXXX")
 echo "source: $(git -C "$repo" rev-parse HEAD), window_writer.c sha256 $(shasum -a 256 "$repo/src/main/window_writer.c" | cut -d' ' -f1)"
 git -C "$repo" status --short -- src java | grep . && { echo "source tree is modified"; exit 3; }
 

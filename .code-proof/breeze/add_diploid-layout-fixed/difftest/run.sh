@@ -7,9 +7,15 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../../.." && pwd)
-skill=/tmp/code-proof/skills/code-proof/breeze
-mkdir -p /tmp/breeze-scratch
-tmp=$(mktemp -d /tmp/breeze-scratch/difftest.XXXXXX)
+# The breeze directory of a code-proof checkout (skills/code-proof/breeze); its
+# lake and difftest-compare run here, so it must be yours and not group/other-writable.
+skill=${CODE_PROOF_BREEZE:?set CODE_PROOF_BREEZE to the breeze directory of your code-proof checkout}
+for p in "$skill" "$skill/bin" "$skill/bin/difftest-compare" "$skill/lean"; do
+  [[ -O $p && -z $(find "$p" -maxdepth 0 \( -perm -g+w -o -perm -o+w \)) ]] ||
+    { echo "$p must exist, be owned by you and not be group- or other-writable"; exit 2; }
+done
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/difftest.XXXXXX")
 san="-fsanitize=address,undefined -fno-sanitize-recover=all"
 make -C "$repo" build/output/record_fixture >"$tmp/make.log" 2>&1 || { echo "make failed: $tmp/make.log"; exit 2; }
 objs=$(make -C "$repo" -pn build/output/record_fixture 2>/dev/null | sed -n 's/^BEAGLE_OBJ := //p' | head -1)
