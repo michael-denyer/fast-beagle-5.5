@@ -1,12 +1,12 @@
 # How fast-beagle differs from Beagle 5.5
 
-fast-beagle is a C port of Java Beagle 5.5 (`beagle.27Feb25.75f.jar`). Run with the same arguments and the same `nthreads=`, it writes a VCF whose text is byte-identical to Beagle's, header lines included. Everything else on this page is a difference you can see when you switch. It refuses `ped=` and runs without a JVM or a heap limit. It also adds BGEN output, a tabix index and a trace parameter.
+fast-beagle is a C port of Java Beagle 5.5 (`beagle.27Feb25.75f.jar`). Run with the same arguments and the same `nthreads=`, it writes a VCF whose text is byte-identical to Beagle's, header lines included, apart from one [format fix](#markers-with-no-alt-allele). Everything else on this page is a difference you can see when you switch. It refuses `ped=` and runs without a JVM or a heap limit. It also adds BGEN output, a tabix index and a trace parameter.
 
 ## Differences at a glance
 
 | Area | Java Beagle 5.5 | fast-beagle |
 |---|---|---|
-| VCF text | The reference output | Byte-identical at the same `nthreads=` |
+| VCF text | The reference output | Byte-identical at the same `nthreads=`, except the sample fields of markers with no ALT allele when `gp=true` |
 | `.vcf.gz` file bytes | BGZF from Beagle's own writer | BGZF from htslib, so the compressed bytes differ |
 | `<out>.log` and standard output | Beagle's progress report | The same report, naming fast-beagle, with `CPU time:` and `Max memory:` added and a failed run's error at the end of the log. See [Log file and console output](usage.md#log-file-and-console-output). |
 | No arguments | Prints the usage text and exits 0 | Prints `missing gt argument` and exits 1 |
@@ -23,9 +23,13 @@ fast-beagle is a C port of Java Beagle 5.5 (`beagle.27Feb25.75f.jar`). Run with 
 
 ### The VCF
 
-The decompressed VCF is byte-identical to Beagle's when both run with the same arguments and `nthreads=`. The header is the same too. fast-beagle writes `##source="beagle.27Feb25.75f.jar"`, and `##filedate=` holds the run date in both tools. A downstream tool therefore cannot tell from the header which program wrote the file.
+The decompressed VCF is byte-identical to Beagle's when both run with the same arguments and `nthreads=`, except at [markers with no ALT allele](#markers-with-no-alt-allele). The header is the same too. fast-beagle writes `##source="beagle.27Feb25.75f.jar"`, and `##filedate=` holds the run date in both tools. A downstream tool therefore cannot tell from the header which program wrote the file.
 
 The compressed `.vcf.gz` files differ byte for byte. Beagle compresses with its own BGZF writer and fast-beagle compresses with htslib. Both files are valid BGZF, and `bgzip -t` accepts both. Compare the decompressed text, not the `.vcf.gz` bytes.
+
+### Markers with no ALT allele
+
+A marker whose ALT is `.` has no DS, AP1 or AP2 values. With `gp=true`, Beagle drops those subfields but still prints GP, so its GP value lands in the DS subfield: FORMAT `GT:DS:AP1:AP2:GP` with the sample field `0|0:1`. VCF 4.2 lets only trailing subfields be dropped and fills a missing one with `.`. fast-beagle prints `0|0:.:1` with `ap=false` and `0|0:.:.:.:1` with `ap=true`, so a VCF reader finds the `1` under GP. plink2 reads Beagle's layout as a DS of 1, so this layout also keeps `bgen=plink2` byte-identical to `plink2 --vcf <out>.vcf.gz dosage=DS` at these markers. Haploid samples and runs with `gp=false` already print only trailing subfields and match Beagle.
 
 ### BGEN files and the tabix index
 

@@ -42,7 +42,7 @@ def main():
             "1:1,0:1,0",
             "0|0:0,0:0,0:0,0:1,0,0,0,0,0",
         ]
-        assert mono[7] == "IMP" and mono[9:] == ["0|0:1", "0", "0|0:1"]
+        assert mono[7] == "IMP" and mono[9:] == ["0|0:.:.:.:1", "0", "0|0:.:.:.:1"]
         assert five[9].startswith("0|0:0,0,0,0:0,0,0,0:0,0,0,0:1,")
         # The same five records again from every other item, with the ring's
         # dosage records reused: 20 items at 4 threads wrap 8 slots twice.
