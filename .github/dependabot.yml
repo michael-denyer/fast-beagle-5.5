@@ -13,7 +13,7 @@ updates:
     cooldown:
       default-days: 7
     ignore:
-      # The typos repo also tags its varcon-core crate (varcon-core-v5.0.8),
-      # which Dependabot reads as typos 5.x; typos itself is on 1.x.
+      # The typos repo also tags its sibling crates (varcon-core-v2.x to v5.x),
+      # which Dependabot reads as typos versions; typos itself is on 1.x.
       - dependency-name: https://github.com/crate-ci/typos
-        versions: [">= 5.0.0"]
+        versions: [">= 2.0.0"]
