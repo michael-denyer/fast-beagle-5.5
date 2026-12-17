@@ -3,7 +3,7 @@
 # tarball, and builds and checks this recipe on every platform
 # (docs/release.md).
 context:
-  version: "5.5.11"
+  version: "5.5.12"
 
 package:
   name: fast-beagle
