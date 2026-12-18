@@ -192,7 +192,7 @@ jobs:
   coverage:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    # Instrumented runs take 27-30 minutes and have doubled on a slow runner.
+    # The same instrumented run has taken twice as long on one runner as on another.
     timeout-minutes: 90
     runs-on: ubuntu-24.04
     steps:

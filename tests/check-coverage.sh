@@ -19,6 +19,11 @@ trap 'make clean' EXIT
 # Apple clang cannot vectorise the `#pragma omp simd` loops once they carry coverage counters,
 # and -Werror turns that -Wpass-failed warning into an error. gcc ignores the flag.
 export CFLAGS="-O2 -g --coverage -fprofile-update=atomic -Wno-pass-failed"
+# The oracle and piece-size then run at nthreads 1 instead of 1, 2 and 18 (piece-size: 2 and 18).
+# Those runs cover no line the rest of the run leaves uncovered, apart from the minutes branch of
+# run_stats.c's elapsed(), which only a run over a minute reaches, yet cost 80% of the oracle's
+# instrumented time. The check jobs still run the oracle at 1, 2 and 18 and piece-size at 2 and 18.
+export NTHREADS=1
 fail=0
 for group in core bgen; do
   GATE_TIER=c GATE_GROUP=$group tests/gate-steps.sh . || fail=1
