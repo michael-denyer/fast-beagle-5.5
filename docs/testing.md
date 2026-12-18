@@ -173,6 +173,18 @@ The live checks need `PLINK2` naming the pinned plink2 binary, and fail without 
 
 `tests/check-tsan.sh` builds `build/beagle` with ThreadSanitizer in `build/tsan`. It runs the PBWT storage test, the BGEN cleanup and output refusal checks, then every oracle case at 18 threads, and runs the cases with per-thread hashes again with `trace=`. Every run must pass the oracle verdict with no ThreadSanitizer report. Only the expected fatal output refusals disable thread-leak reports, since `util_exit` deliberately exits without joining readers. Race detection remains enabled for them. The script runs on macOS only, because ThreadSanitizer cannot start under the x86_64 emulation of the gate's docker leg. On other systems it refuses to run, and `tests/gate-steps.sh` prints a `skip` line for it.
 
+## Static analysis
+
+`tests/check-clang-tidy.sh` runs clang-tidy over every C file under `src/` except fdlibm, with the Makefile's language and include flags, and fails on any finding. `.clang-tidy` enables the clang static analyzer and the `bugprone` checks, and lists the checks it leaves out with the reason for each. A finding the analyzer reaches only along a path the code cannot take is silenced on its line with `NOLINTNEXTLINE(<check>)` and the reason. CI uses Ubuntu 24.04's clang-tidy 18. `CLANG_TIDY` names another binary.
+
+```bash
+CLANG_TIDY=clang-tidy-18 tests/check-clang-tidy.sh
+```
+
+## Coverage
+
+`tests/check-coverage.sh` runs `make clean`, builds with `--coverage`, runs the C tier's `core` and `bgen` groups, and fails when gcovr 8.9 reports line coverage of `src/` (fdlibm left out) below `FLOOR`. `FLOOR` is the coverage that the gate's `coverage` job measured, rounded down to a whole percent.
+
 ## Differential fuzzing
 
 `tests/check_fuzz.py` runs differential fuzzing with [Hypothesis](https://hypothesis.readthedocs.io/).
@@ -294,8 +306,9 @@ tests/check-local.sh
 Two GitHub Actions workflows define the same checks:
 
 - `.github/workflows/gate.yml` runs `tests/gate-steps.sh` on GitHub-hosted `macos-latest` (arm64) and `ubuntu-latest` (x86_64) runners. Its `check` jobs run one job for each runner and group, `check (<runner>, <group>)`, except that `cases`, `java-jar` and `java-source` run on Linux only and `tsan` on macOS only. The `cases` check tests shell logic that behaves the same on both runners but takes minutes longer on macOS. The `java-jar` and `java-source` groups run Java alone against recorded hashes that do not depend on the runner, and a personal account runs at most five macOS jobs at once. The C tier runs no `java-jar`, `java-source`, `trace` or `cases` jobs, because every check in those groups is full-tier only. Pushes to `main` run the C tier. A pull request runs no checks when it changes only documentation: files under `docs/`, Markdown files, images and `LICENSE`. It runs the C tier when every other changed file is under `src/` (except `src/jcompat/`) or `third_party/`, and the full tier otherwise, so a change to any test script or table runs the full tier. `tests/gate-tier.sh` holds that rule, and the `gate-tier` step checks it with `tests/check-gate-tier.sh`. Manual runs use the full tier with random fuzz examples. The nightly run does the same on Linux only, and skips itself when `main` has not moved since the last nightly run that passed. When GitHub could not start a nightly macOS job, the unattended run failed, and each later nightly ran the whole full tier again. So the nightly runs no `tsan` group, which needs macOS. Pull requests, pushes to `main` and manual runs keep their macOS jobs. Nightly and manual runs also run the `chr20` job on `ubuntu-latest` only: `tests/check-chr20.sh` on the inputs that `tests/bench/fetch-chr20.sh` derives. The job downloads them from the `chr20-inputs-1` release of this repository and checks their SHA-256, because downloads from EBI to GitHub runners ran at about 80 KB/s. The release notes give the data source and its citation. The `gate` job does not wait for it, so it never blocks a pull request. Its failure fails the run, so the next nightly run reruns the whole full tier.
-  - The `gate` job is the one check that a pull request must pass. It passes when every `check` job passed, or when the plan ran no checks. It fails in every other case, including a failed or cancelled plan.
-- `.github/workflows/lint.yml` runs every hook in `.pre-commit-config.yaml` on the macOS runner.
+  - The `coverage` job runs `tests/check-coverage.sh` on `ubuntu-24.04` whenever the plan runs checks ([Coverage](#coverage)).
+  - The `gate` job is the one check that a pull request must pass. It passes when every `check` job and the `coverage` job passed, or when the plan ran no checks. It fails in every other case, including a failed or cancelled plan.
+- `.github/workflows/lint.yml` runs every hook in `.pre-commit-config.yaml` on the macOS runner, and `tests/check-clang-tidy.sh` with clang-tidy 18 on `ubuntu-24.04` ([Static analysis](#static-analysis)).
 
 When the repository variable `MACOS_RUNNER` holds a JSON `runs-on` value, such as `["self-hosted","macOS","ARM64"]`, the macOS `check` jobs and the `prek` job run there instead of on `macos-latest`. It is for times when GitHub's macOS runners are short. It moves pushes to `main`, manual runs, and pull requests that the repository owner opens from a branch of this repository. Every other run stays on `macos-latest`, including pull requests from forks or from Dependabot. Before you set it:
 
