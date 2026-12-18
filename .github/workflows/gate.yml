@@ -192,7 +192,8 @@ jobs:
   coverage:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    timeout-minutes: 45
+    # Instrumented runs take 27-30 minutes and have doubled on a slow runner.
+    timeout-minutes: 90
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
