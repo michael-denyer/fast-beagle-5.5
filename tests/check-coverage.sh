@@ -14,7 +14,11 @@ cd "$ROOT" || exit 1
 FLOOR=95
 
 make clean
-export CFLAGS="-O2 -g --coverage -fprofile-update=atomic"
+# make does not rebuild objects when only CFLAGS change, so leave no instrumented build behind.
+trap 'make clean' EXIT
+# Apple clang cannot vectorise the `#pragma omp simd` loops once they carry coverage counters,
+# and -Werror turns that -Wpass-failed warning into an error. gcc ignores the flag.
+export CFLAGS="-O2 -g --coverage -fprofile-update=atomic -Wno-pass-failed"
 fail=0
 for group in core bgen; do
   GATE_TIER=c GATE_GROUP=$group tests/gate-steps.sh . || fail=1

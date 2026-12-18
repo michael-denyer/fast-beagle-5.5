@@ -33,7 +33,6 @@ mkdir -p "$db"
   echo ']'
 } > "$db/compile_commands.json"
 
-# clang-tidy writes its findings to stdout and its warning counts to stderr.
 # shellcheck disable=SC2086  # the file list splits into arguments
 printf '%s\n' $files | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 8 \
-  "$tidy" --quiet --warnings-as-errors='*' -p "$db" 2>/dev/null
+  "$tidy" --warnings-as-errors='*' -p "$db"
