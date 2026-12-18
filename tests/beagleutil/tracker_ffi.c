@@ -1,5 +1,6 @@
-/* comp_hap_tracker behind a handle and int arguments, for bun:ffi, which cannot
- * pass or return structs by value. Built by `make check-tear`. */
+/* comp_hap_tracker behind a handle and int arguments, so that
+ * tests/check_tracker_model.py can call it through ctypes without mirroring the
+ * tracker's struct layout. Built by `make check-tracker-model`. */
 #include <stdlib.h>
 
 #include "beagleutil/comp_hap_queue.h"

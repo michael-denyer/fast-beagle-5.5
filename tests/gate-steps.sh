@@ -14,7 +14,8 @@
 # BGEN output against the hashes in tests/bgen-hashes.txt instead of
 # plink2, and runs the saved fuzz regressions but no new fuzz
 # examples. The default is the full gate. GATE_FUZZ=random fuzzes 1000 new
-# examples instead of the fixed 200.
+# examples instead of the fixed 200, and runs 2000 new tracker model examples
+# instead of the fixed 200.
 #
 # Each check names its group, after an optional tier (full or c) and an
 # optional macos, which limits it to macOS and prints a skip line elsewhere.
@@ -38,10 +39,10 @@ case $tier in full|c) ;; *) echo "GATE_TIER must be full or c, not $tier"; exit 
 group=${GATE_GROUP:-all}
 bgen_oracle=live logs=build/check-
 [ "$tier" = c ] && bgen_oracle=recorded logs=build/check-c-
-fuzz_args=(--examples 200)
+fuzz_args=(--examples 200) model_args=
 case ${GATE_FUZZ:-fixed} in
   fixed) ;;
-  random) fuzz_args=(--examples 1000 --random) ;;
+  random) fuzz_args=(--examples 1000 --random) model_args="--examples 2000 --random" ;;
   *) echo "GATE_FUZZ must be fixed or random, not $GATE_FUZZ"; exit 2 ;;
 esac
 in_group() { [ "$group" = all ] || [ "$1" = setup ] || [ "$1" = "$group" ]; }
@@ -104,6 +105,7 @@ step core lock-exit python3 tests/check_lock_exit.py
 step full cases cases python3 tests/check_cases.py
 step full core jcompat make check-jcompat
 step core tracker make check-tracker
+step core tracker-model make check-tracker-model TRACKER_MODEL_ARGS="$model_args"
 step core oom make check-oom
 step core interval make check-interval
 step core markers make check-markers

@@ -1,8 +1,0 @@
-{
-  "name": "fast-beagle-tear-tests",
-  "private": true,
-  "type": "module",
-  "devDependencies": {
-    "@anomaly/tear": "0.4.0"
-  }
-}

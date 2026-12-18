@@ -232,20 +232,17 @@ The live checks need `PLINK2` naming the pinned plink2 binary, and fail without 
 
 [tla/CompHapTracker.tla](../tla/CompHapTracker.tla) is the composite-haplotype tracker of `src/beagleutil/comp_hap_queue.c` with its array heap, for up to 5 haplotypes and 4 states, with and without the staleness rule. The callers' pattern is the environment: steps that never decrease, seeding only into an empty tracker, and a clear before each target. It checks that the queue never holds more than `max_states` segments and holds exactly `segs[0, size)`, that the heap stays ordered on its stored keys, and that outside seeding the map holds a step exactly for the queued haplotypes. It checks that a stored key never runs ahead of its haplotype's last IBS step, that a retired segment always has the least true step in the queue despite the lazy repair, that observing a tracked haplotype changes no segment, and that `update_head_of_q` returns. Equal keys leave in the order of the C heap, whose sift loops match `java.util.PriorityQueue`.
 
-## Model test the C code with tear
+## Stateful test of the tracker
 
-`make check-tear` runs the [tear](https://github.com/anomalyco/tear) model test in `tests/tear/comp_hap_tracker.tear.ts`. Where `tla/CompHapTracker.tla` checks a model of the tracker, this test checks the C code itself. It sends the real `comp_hap_tracker` in `src/beagleutil/comp_hap_queue.c` random sequences of observations and clears, with 6 haplotypes, `max_states=3`, `min_steps=3` and 12 calls per trial, over 200 trials. Steps never decrease and restart at 0 after a clear, as they do in the callers. After each call it checks that:
+`make check-tracker-model` runs `tests/check_tracker_model.py`, a [Hypothesis](https://hypothesis.readthedocs.io/) stateful test. Where `tla/CompHapTracker.tla` checks a model of the tracker, this test checks the C code itself. Hypothesis sends the real `comp_hap_tracker` in `src/beagleutil/comp_hap_queue.c` sequences of up to 20 observations and clears, with 6 haplotypes, `max_states=3` and `min_steps=3`. Steps never decrease and restart at 0 after a clear, as they do in the callers. A model written from the contract in `comp_hap_queue.h` predicts each observation's change:
 
-- a retired segment's haplotype has the least last-observed step of the tracked haplotypes, which only the lazy repair in `update_head_of_q` makes true
-- observing a tracked haplotype moves no segment
-- the tracker holds at most `max_states` segments
-- the queued haplotypes are the ones observed and not retired or cleared since
+- Observing a tracked haplotype changes no segment.
+- An untracked haplotype retires a segment when the tracker is full, or when the least last-observed step of the tracked haplotypes is `min_steps` or more behind. The retired segment's haplotype must have that least step, which only the lazy repair in `update_head_of_q` makes true. It reports its start and the midpoint of the two steps as its end.
+- Otherwise the haplotype gets a new segment at the next index.
 
-A failure prints the calls shrunk to the shortest sequence that still fails, and a `replay:` command that reproduces it exactly. Run that command from `tests/tear`.
+After each call the haplotype in each of the tracker's slots must match the model's. Among haplotypes with equal steps, any may be retired: `make check-tracker` fixes the order that matches `java.util.PriorityQueue`.
 
-The test loads `build/tear/libcomp_hap_ffi.dylib` (`.so` on Linux) through `bun:ffi`. Because `bun:ffi` cannot pass or return a struct by value, `tests/tear/comp_hap_ffi.c` wraps the tracker in functions that take and return integers. The check needs Node.js 18 or later, npm and [Bun](https://bun.sh) on `PATH`. It installs `@anomaly/tear` 0.4.0 from `tests/tear/package-lock.json` with install scripts off. The pre-merge gate and CI do not run it.
-
-The package ships tear's agent skill, which explains how to write and replay tear tests, at `tests/tear/node_modules/@anomaly/tear/skills/tear/SKILL.md`.
+The test loads `build/beagleutil/libtracker_ffi.dylib` (`.so` on Linux) through `ctypes`. `tests/beagleutil/tracker_ffi.c` wraps the tracker in functions that take and return integers, so the Python does not mirror the struct layout. A failure prints the calls shrunk to the shortest sequence that still fails, as Python, and a `@reproduce_failure` line that replays it. The gate runs the same 200 examples every run. With `GATE_FUZZ=random`, as on the nightly and manual runs, it runs 2000 new examples (`TRACKER_MODEL_ARGS="--examples 2000 --random"`).
 
 ## Lock check
 
@@ -270,14 +267,14 @@ The script also runs its own cases, which are small C fragments that must pass o
 
 `tests/gate-steps.sh` holds the gate's list of checks. It needs Java 21, htslib and uv. The full tier also needs `PLINK2` naming the [pinned plink2 build](#pinned-plink2-build).
 
-The script has two tiers. The full tier, the default, runs every check. `GATE_TIER=c` runs the C tier, which compares `build/beagle` against recorded results only. Java then only builds the bref3 fixtures. The C tier skips every check that runs Java or the jar next to the C binary (`jcompat`, `oracle-jar`, `failures-jar`, `java-build`, `oracle-source`, `java-trace`, `oracle-trace`, `log-jar`, `trace`, `fuzz` and `trace-threads`), the fixture-cache check `cases` and the TLA+ model check. It runs the [sanitizers](#sanitizers). Its `bgen` step checks the BGEN output against `tests/bgen-hashes.txt` instead of plink2 ([recorded hashes](#recorded-bgen-hashes)). It runs the saved fuzz regressions in `tests/fuzz-regressions/` as `fuzz-regressions`. It prints a `skip` line for each check it leaves out. `GATE_FUZZ=random` makes the full tier fuzz 1000 new examples instead of the fixed 200.
+The script has two tiers. The full tier, the default, runs every check. `GATE_TIER=c` runs the C tier, which compares `build/beagle` against recorded results only. Java then only builds the bref3 fixtures. The C tier skips every check that runs Java or the jar next to the C binary (`jcompat`, `oracle-jar`, `failures-jar`, `java-build`, `oracle-source`, `java-trace`, `oracle-trace`, `log-jar`, `trace`, `fuzz` and `trace-threads`), the fixture-cache check `cases` and the TLA+ model check. It runs the [sanitizers](#sanitizers). Its `bgen` step checks the BGEN output against `tests/bgen-hashes.txt` instead of plink2 ([recorded hashes](#recorded-bgen-hashes)). It runs the saved fuzz regressions in `tests/fuzz-regressions/` as `fuzz-regressions`. It prints a `skip` line for each check it leaves out. `GATE_FUZZ=random` makes the full tier fuzz 1000 new examples instead of the fixed 200, and makes `tracker-model` run 2000 new examples instead of the fixed 200.
 
 Each check belongs to one group, so CI can run the groups as parallel jobs. `GATE_GROUP` selects a declared group. The default, `all`, runs every check in order. `GATE_LIST_GROUPS=1` prints, in declaration order, each group other than `setup` that has a check in the tier. It runs no checks, creates no files, and prints the same list on every OS. CI builds its job matrix from that list. A check can be limited to one tier (`full` or `c`) or to macOS (`macos`) where it is declared in `tests/gate-steps.sh`.
 
 | Group | Checks |
 | --- | --- |
 | `setup` | `fixtures` and `c-build`. They run in every group, because every other group needs the fixtures and the `bgen`, `trace`, `trace-threads` and C-binary checks need `build/beagle`. |
-| `core` | `gate-tier`, `log-recording`, `make-phase`, `lock-exit`, `jcompat`, `tracker`, `oom`, `interval`, `markers`, `line-reader`, `block-reader`, `sliding-window`, `snv-perms`, `hmm-updater`, `pbwt-neighbors`, `pbwt-storage`, `oracle-c`, `gate-planning`, `failures-c`, `output-failures`, `log-c`, `piece-size`, `bgen-unit`, `records`, `bgen-files`, `vcf-index`, `tbi`, `tla`, `fuzz` and `fuzz-regressions` |
+| `core` | `gate-tier`, `log-recording`, `make-phase`, `lock-exit`, `jcompat`, `tracker`, `tracker-model`, `oom`, `interval`, `markers`, `line-reader`, `block-reader`, `sliding-window`, `snv-perms`, `hmm-updater`, `pbwt-neighbors`, `pbwt-storage`, `oracle-c`, `gate-planning`, `failures-c`, `output-failures`, `log-c`, `piece-size`, `bgen-unit`, `records`, `bgen-files`, `vcf-index`, `tbi`, `tla`, `fuzz` and `fuzz-regressions` |
 | `bgen` | `bgen` |
 | `java-jar` | `oracle-jar`, `failures-jar` and `log-jar`, which run the released jar |
 | `java-source` | `java-build` and `oracle-source`, which run the Java source |
