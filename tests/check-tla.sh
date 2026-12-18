@@ -22,12 +22,12 @@ for spec in "$@"; do
   for s in "${SPECS[@]}"; do [ "$s" != "$spec" ] || known=1; done
   [ $known = 1 ] || { echo "FAIL unknown spec $spec"; exit 1; }
 done
-EVERYSTATE_VERSION=v0.4.12
+EVERYSTATE_VERSION=v0.4.13
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) ES_ASSET=darwin-arm64 ES_SHA256=9cc917ad19df23575dd419dd0464e829daccf402b7f0738b4268e8b853ea3044 ;;
-  Darwin-x86_64) ES_ASSET=darwin-x64 ES_SHA256=6287b2f4cdad065ee08dca38f306860d861295671a2ba15527103b34367d6bf4 ;;
-  Linux-aarch64) ES_ASSET=linux-arm64 ES_SHA256=9315d21e45ee131f6e49b9ab95efa9aa099189cbc63d3957d6e98463b548c1a2 ;;
-  Linux-x86_64) ES_ASSET=linux-x64 ES_SHA256=31bbdb3ccccd7da2bcdcd1c2c76cce58bbf68b64ffe33a5deaa34c038f0795e1 ;;
+  Darwin-arm64) ES_ASSET=darwin-arm64 ES_SHA256=007c7ecf51531580a227f0f8521ed36103b04bd64941be615057389d8305fb40 ;;
+  Darwin-x86_64) ES_ASSET=darwin-x64 ES_SHA256=e6eea418ad3e926ff9e45f1d95915716656205ae026ac507a4f1b4ed2110d7d9 ;;
+  Linux-aarch64) ES_ASSET=linux-arm64 ES_SHA256=932de13ec3686c40b46abca388408d61f9de7dba7a893144565ea3f658e16231 ;;
+  Linux-x86_64) ES_ASSET=linux-x64 ES_SHA256=5eed54097e679e41b8e669b2b701eaf6c9b56167fd51589d611f8330968f9691 ;;
   *) echo "FAIL everystate $EVERYSTATE_VERSION has no build for $(uname -s) $(uname -m)"; exit 1 ;;
 esac
 TARBALL="$ROOT/data/everystate-$EVERYSTATE_VERSION-$ES_ASSET.tar.gz"
