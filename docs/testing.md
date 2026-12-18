@@ -183,7 +183,7 @@ CLANG_TIDY=clang-tidy-18 tests/check-clang-tidy.sh
 
 ## Coverage
 
-`tests/check-coverage.sh` runs `make clean`, builds with `--coverage`, runs the C tier's `core` and `bgen` groups, and fails when gcovr 8.9 reports line coverage of `src/` (fdlibm left out) below `FLOOR`. `FLOOR` is the coverage that the gate's `coverage` job measured, rounded down to a whole percent.
+`tests/check-coverage.sh` runs `make clean`, builds with `--coverage`, runs the C tier's `core` and `bgen` groups with the oracle and piece-size cases at `nthreads=1` only, and fails when gcovr 8.9 reports line coverage of `src/` (fdlibm left out) below `FLOOR`. `FLOOR` is the coverage that the gate's `coverage` job measured, rounded down to a whole percent.
 
 ## Differential fuzzing
 
