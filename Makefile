@@ -35,7 +35,7 @@ JCOMPAT_FIXTURES := random math numbers utf8 parse parseint pqueue search
 LIBDEFLATE_OBJ := $(patsubst %.c,build/obj/%.o,$(wildcard third_party/libdeflate/lib/*.c third_party/libdeflate/lib/*/*.c))
 BEAGLE_OBJ := $(sort $(patsubst src/%.c,build/obj/%.o,$(wildcard src/*/*.c)) $(JCOMPAT_OBJ) $(LIBDEFLATE_OBJ))
 
-.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-oom check-interval check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
+.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-tracker-model check-oom check-interval check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: build/beagle
@@ -124,6 +124,19 @@ build/beagleutil/tracker_test: tests/beagleutil/tracker_test.c build/obj/beagleu
         build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
 	@mkdir -p $(@D)
 	$(LINK)
+
+# tests/check_tracker_model.py loads this library through ctypes. The gate
+# passes --examples 2000 --random in TRACKER_MODEL_ARGS on its random runs.
+TRACKER_FFI := build/beagleutil/libtracker_ffi.$(if $(filter Darwin,$(UNAME_S)),dylib,so)
+
+check-tracker-model: $(TRACKER_FFI)
+	uv run --python 3.12 --script tests/check_tracker_model.py $(TRACKER_FFI) $(TRACKER_MODEL_ARGS)
+
+$(TRACKER_FFI): tests/beagleutil/tracker_ffi.c src/beagleutil/comp_hap_queue.c \
+        src/blbutil/utilities.c src/jcompat/jrandom.c src/beagleutil/comp_hap_queue.h src/blbutil/utilities.h \
+        src/jcompat/jrandom.h Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(filter %.c,$^)
 
 check-oom: build/blbutil/oom_test
 	./build/blbutil/oom_test
