@@ -22,7 +22,9 @@ done
 gcov=()
 if [ "$(uname -s)" = Darwin ]; then gcov=(--gcov-executable "xcrun llvm-cov gcov"); fi
 # Counters that several threads update can read negative; gcovr warns and keeps going.
+# Hot loops pass billions of hits, which gcovr would otherwise reject as suspicious.
 uv tool run --from gcovr==8.9 gcovr --root . --filter 'src/' --exclude 'src/jcompat/fdlibm/' \
   ${gcov[@]+"${gcov[@]}"} --gcov-ignore-parse-errors=negative_hits.warn \
+  --gcov-suspicious-hits-threshold 0 \
   --print-summary --fail-under-line "$FLOOR" build/obj || fail=1
 exit $fail
