@@ -187,6 +187,38 @@ jobs:
           path: build/fuzz-fail
           if-no-files-found: ignore
 
+  # Line coverage of src/ under the C tier's core and bgen groups, on Linux
+  # only; tests/check-coverage.sh holds the floor.
+  coverage:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: 0.11.32
+      - name: Install htslib
+        run: |
+          if [ ! -e /usr/include/htslib/hts.h ] || ! command -v tabix > /dev/null; then
+            sudo apt-get update && sudo apt-get install -y libhts-dev tabix
+          fi
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: data
+          key: fixtures-${{ hashFiles('tests/fetch-fixtures.sh') }}
+      - run: tests/check-coverage.sh
+      - name: Tail of every check log
+        if: failure()
+        run: tail -n 40 build/check-c-*.log
+
   # The 1000 Genomes chr20 imputation, a whole chromosome against the gate's
   # 100 kb cases, on the nightly and manual runs only (tests/check-chr20.sh).
   # It is not one of the gate job's needs, so it never blocks a pull request.
@@ -226,7 +258,7 @@ jobs:
       - run: tests/check-chr20.sh "$RUNNER_TEMP/chr20"
 
   gate:
-    needs: [plan, check]
+    needs: [plan, check, coverage]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -235,10 +267,12 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           RUN: ${{ needs.plan.outputs.run }}
           CHECK: ${{ needs.check.result }}
+          COVERAGE: ${{ needs.coverage.result }}
         run: |
-          echo "plan=$PLAN run=$RUN check=$CHECK"
-          if [ "$PLAN" = success ] && { [ "$CHECK" = success ] || { [ "$CHECK" = skipped ] && [ "$RUN" = false ]; }; }; then
+          echo "plan=$PLAN run=$RUN check=$CHECK coverage=$COVERAGE"
+          if [ "$PLAN" = success ] && { { [ "$CHECK" = success ] && [ "$COVERAGE" = success ]; } ||
+               { [ "$CHECK" = skipped ] && [ "$COVERAGE" = skipped ] && [ "$RUN" = false ]; }; }; then
             exit 0
           fi
-          echo "::error::gate failed: plan $PLAN, run $RUN, check $CHECK"
+          echo "::error::gate failed: plan $PLAN, run $RUN, check $CHECK, coverage $COVERAGE"
           exit 1

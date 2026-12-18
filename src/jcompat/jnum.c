@@ -290,7 +290,7 @@ static void to_string(char *buf, double x, bool as_float) {
         strcpy(buf, "0.0");
         return;
     }
-    char digits[20];
+    char digits[20] = {0};
     int p = 1, e;
     while (!shortest_candidate(x, as_float, p, digits, &e)) ++p;
     if (p == 1) shortest_candidate(x, as_float, p = 2, digits, &e);

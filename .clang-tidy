@@ -1,0 +1,27 @@
+# tests/check-clang-tidy.sh runs these over src/. The bugprone checks left out
+# flag style, or patterns the port keeps on purpose:
+#   easily-swappable-parameters, assignment-in-if-condition, branch-clone,
+#   reserved-identifier: style.
+#   multi-level-implicit-pointer-conversion: free() of a pointer array.
+#   narrowing-conversions, implicit-widening-of-multiplication-result,
+#   signed-char-misuse: Java's int, long and byte arithmetic, ported as written.
+#   suspicious-realloc-usage: util_realloc exits when realloc fails.
+#   not-null-terminated-result: memcpy into byte buffers that are not strings.
+# sizeof(T *) in an allocation of a pointer array is the intended size.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-branch-clone,
+  -bugprone-reserved-identifier,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-signed-char-misuse,
+  -bugprone-suspicious-realloc-usage,
+  -bugprone-not-null-terminated-result
+CheckOptions:
+  bugprone-sizeof-expression.WarnOnSizeOfPointerToAggregate: false

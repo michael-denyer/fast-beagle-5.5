@@ -148,6 +148,7 @@ genetic_map *genetic_map_open(const char *map_path, const chrom_interval *interv
             gm->n_chrom = chrom + 1;
         }
         chrom_map *cm = &gm->chroms[chrom];
+        /* NOLINTNEXTLINE(clang-analyzer-core.NullDereference): chroms holds chrom + 1 maps here. */
         if (cm->n == cm->cap) {
             cm->cap = cm->cap == 0 ? 200 : 2 * cm->cap;
             cm->lines = util_realloc(cm->lines, (size_t)cm->cap * sizeof *cm->lines);

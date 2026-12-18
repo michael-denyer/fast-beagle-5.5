@@ -115,6 +115,7 @@ static const ibs_set *new_set(ibs_ctx *c, const int *haps, int n) {
     ibs_set *set = &ib->owned[c->step][ib->n_owned[c->step]++];
     set->n = n;
     set->haps = util_malloc((size_t)(n > 0 ? n : 1) * sizeof *set->haps);
+    /* NOLINTNEXTLINE(clang-analyzer-core.NonNullParamChecker): haps is NULL only when n is 0. */
     if (n > 0) memcpy(set->haps, haps, (size_t)n * sizeof *haps);
     return set;
 }
@@ -130,6 +131,7 @@ static list_list partition(const int_list *parent, int first_targ, const int *se
     for (int s = 0; s < n_seq; ++s) slot[s] = -1;
     list_list children = {0};
     for (int k = first_targ; k < parent->n; ++k) {
+        /* NOLINTNEXTLINE(clang-analyzer-core.NullDereference): v is NULL only when n is 0. */
         int s = seq[parent->v[k]];
         if (slot[s] < 0) {
             slot[s] = children.n;
@@ -226,10 +228,11 @@ static void step_ibs_haps(ibs_ctx *c, int n_steps_to_merge) {
         const int_list *child = &next_parents.v[j];
         int n_ref_in_child = n_ref_in(child, n_ref);
         int *list = util_malloc((size_t)(n_ref_in_child > 0 ? n_ref_in_child : 1) * sizeof *list);
-        memcpy(list, child->v, (size_t)n_ref_in_child * sizeof *list);
+        if (n_ref_in_child > 0) memcpy(list, child->v, (size_t)n_ref_in_child * sizeof *list);
         int n = n_ref_in_child;
         if (c->n_haps_per_step < n) {
             jrandom r;
+            /* NOLINTNEXTLINE(clang-analyzer-core.NullDereference): n > 0 here, so v holds n entries. */
             jrandom_init(&r, (int64_t)((uint64_t)c->seed + (uint64_t)(int64_t)child->v[0]));
             util_shuffle(list, n, n, &r);
             n = c->n_haps_per_step;
