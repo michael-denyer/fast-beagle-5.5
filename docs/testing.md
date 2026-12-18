@@ -242,7 +242,7 @@ The live checks need `PLINK2` naming the pinned plink2 binary, and fail without 
 
 After each call the haplotype in each of the tracker's slots must match the model's. Among haplotypes with equal steps, any may be retired: `make check-tracker` fixes the order that matches `java.util.PriorityQueue`.
 
-The test loads `build/beagleutil/libtracker_ffi.dylib` (`.so` on Linux) through `ctypes`. `tests/beagleutil/tracker_ffi.c` wraps the tracker in functions that take and return integers, so the Python does not mirror the struct layout. A failure prints the calls shrunk to the shortest sequence that still fails, as Python, and a `@reproduce_failure` line that replays it. The gate runs the same 200 examples every run. With `GATE_FUZZ=random`, as on the nightly and manual runs, it runs 2000 new examples (`TRACKER_MODEL_ARGS="--examples 2000 --random"`).
+The test loads `build/beagleutil/libtracker_ffi.dylib` (`.so` on Linux) through `ctypes`. `tests/beagleutil/tracker_ffi.c` wraps the tracker in functions that take and return integers, so the Python does not mirror the struct layout. A failure prints the calls shrunk to the shortest sequence that still fails, as Python, and a `@reproduce_failure` line. To replay the failure, put that line above `class Tracker` in `tests/check_tracker_model.py` and import `reproduce_failure` from `hypothesis`. The gate runs the same 200 examples every run. With `GATE_FUZZ=random`, as on the nightly and manual runs, it runs 2000 new examples (`TRACKER_MODEL_ARGS="--examples 2000 --random"`).
 
 ## Lock check
 
