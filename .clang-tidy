@@ -7,11 +7,14 @@
 #   signed-char-misuse: Java's int, long and byte arithmetic, ported as written.
 #   suspicious-realloc-usage: util_realloc exits when realloc fails.
 #   not-null-terminated-result: memcpy into byte buffers that are not strings.
+# clang-analyzer-valist.Uninitialized reports every va_start'd va_list as
+# uninitialized on x86_64, where va_list is an array type (clang-tidy 18).
 # sizeof(T *) in an allocation of a pointer array is the intended size.
 Checks: >
   -*,
   clang-analyzer-*,
   -clang-analyzer-security.insecureAPI.*,
+  -clang-analyzer-valist.Uninitialized,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-assignment-in-if-condition,
