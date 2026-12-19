@@ -28,3 +28,5 @@ Checks: >
   -bugprone-not-null-terminated-result
 CheckOptions:
   bugprone-sizeof-expression.WarnOnSizeOfPointerToAggregate: false
+# Headers under src/ get the same checks; fdlibm's words.h stays as upstream wrote it.
+HeaderFilterRegex: '(^|/)src/(beagleutil|bgen|blbutil|bref|imp|main|phase|vcf)/|(^|/)src/jcompat/[^/]+\.h$'
