@@ -137,11 +137,7 @@ void bgen_writer_check_chrom(bgen_writer *bw, const char *chrom) {
 }
 
 static FILE *open_file(const run_outputs *out, run_output_file file) {
-    const char *path = run_outputs_path(out, file), *conflict;
-    FILE *f = run_outputs_open_stream(out, file, &conflict);
-    if (conflict) util_exit(PROGRAM ": output file %s aliases %s", path, conflict);
-    if (f == NULL) util_exit("Error opening %s", path);
-    return f;
+    return run_outputs_open_stream(out, file);
 }
 
 bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const samples *s) {
