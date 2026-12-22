@@ -81,18 +81,24 @@ static void put_missing_allele_fields(kstring_t *s, bool ap) {
     kputs(ap ? ":.:.:." : ":.", s);
 }
 
+/* A sample's call as its fields print it. */
+typedef struct {
+    int a1, a2;       /* a2 is 0 for a haploid sample */
+    const char *ds;   /* the first ALT allele's dosage, NULL without one */
+    bool exact;       /* printed without scaling the probabilities */
+} printed_call;
+
 /* ImputedRecBuilder.addSampleData for a diploid sample: returns what its
  * fields printed, with a1 and a2 scaled to sum to 1 unless they were
  * certain. */
-static void add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, const kstring_t *hom_ref) {
+static printed_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, const kstring_t *hom_ref) {
     int n = rb->n_alleles;
     kstring_t *s = &rb->fields;
     rb->hap_cnt += 2;
     if (trace_on()) rb->digest = fold_probs(fold_probs(rb->digest, a1, n), a2, n);
     if (a1[0] == 1.0f && a2[0] == 1.0f && n < 5) {
         kputs(hom_ref[n].s, s);
-        if (rb->bgen) bgen_rec_set_gt(rb->bgen, rb->n_samples, 0, 0, n > 1 ? ds_vals[0] : NULL);
-        return;
+        return (printed_call){.a1 = 0, .a2 = 0, .ds = n > 1 ? ds_vals[0] : NULL, .exact = true};
     }
     scale(a1, n);
     scale(a2, n);
@@ -133,10 +139,10 @@ static void add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool gp, con
             }
         }
     }
-    if (rb->bgen) bgen_rec_set_probs(rb->bgen, rb->n_samples, allele1, allele2, ds1, a1, a2);
+    return (printed_call){.a1 = allele1, .a2 = allele2, .ds = ds1, .exact = false};
 }
 
-static void add_haploid(out_rec *rb, float *a1, bool ap) {
+static printed_call add_haploid(out_rec *rb, float *a1, bool ap) {
     int n = rb->n_alleles;
     kstring_t *s = &rb->fields;
     ++rb->hap_cnt;
@@ -162,7 +168,7 @@ static void add_haploid(out_rec *rb, float *a1, bool ap) {
             kputs(ds(a1[a]), s);
         }
     }
-    if (rb->bgen) bgen_rec_set_probs(rb->bgen, rb->n_samples, allele1, 0, ds1, a1, NULL);
+    return (printed_call){.a1 = allele1, .a2 = 0, .ds = ds1, .exact = false};
 }
 
 static float r2(const out_rec *rb, int allele, int n_input_targ_haps) {
@@ -377,8 +383,12 @@ void window_writer_rec_gt(out_rec *r, int a1, int a2) {
 
 void window_writer_rec_probs(out_rec *r, float *p1, float *p2) {
     const window_writer *ww = r->writer;
-    if (ww->samples->is_diploid[r->n_samples]) add_diploid(r, p1, p2, ww->ap, ww->gp, ww->hom_ref);
-    else add_haploid(r, p1, ww->ap);
+    bool diploid = ww->samples->is_diploid[r->n_samples];
+    printed_call c = diploid ? add_diploid(r, p1, p2, ww->ap, ww->gp, ww->hom_ref) : add_haploid(r, p1, ww->ap);
+    if (r->bgen) {
+        if (c.exact) bgen_rec_set_gt(r->bgen, r->n_samples, c.a1, c.a2, c.ds);
+        else bgen_rec_set_probs(r->bgen, r->n_samples, c.a1, c.a2, c.ds, p1, diploid ? p2 : NULL);
+    }
     ++r->n_samples;
 }
 
