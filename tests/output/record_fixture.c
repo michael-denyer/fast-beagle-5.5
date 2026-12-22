@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
     par p = {.out = argv[1], .nthreads = atoi(argv[3]), .ap = true, .gp = true,
         .bgen = (bgen_mode)atoi(argv[2]), .bgen_bits = 16, .bgen_chr_set = 22};
     run_outputs *out = run_outputs_new(&p);
+    run_outputs_stage(out, &p);
     window_writer ww;
     window_writer_open(&ww, &p, out, &s);
     window_writer_print_records(&ww, 0, 0, NULL, NULL, NULL);

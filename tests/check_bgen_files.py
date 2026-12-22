@@ -15,7 +15,9 @@ class BgenFiles(unittest.TestCase):
     def check_mode(self, mode, expected_exit, complete):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "result"
+            # The run writes through a link in place, as it does the files it creates.
             sample = Path(str(prefix) + ".sample")
+            sample.symlink_to("linked")
             sample.write_text("untouched sample\n")
             proc = subprocess.run(
                 [str(FIXTURE), mode, str(prefix)], capture_output=True, text=True, timeout=30, check=False
