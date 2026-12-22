@@ -140,10 +140,17 @@ jobs:
           # The mutations give the same verdict on both runners.
           TLA_MUTATIONS: ${{ needs.plan.outputs.mutations == 'true' && runner.os == 'Linux' && '1' || '' }}
         run: |
+          [ -n "$GROUPS_TO_RUN" ] || { echo "::error::no check groups to run"; exit 1; }
           failed=0
           for group in $GROUPS_TO_RUN; do
             echo "group $group"
-            GATE_GROUP="$group" PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh . || failed=1
+            if ! GATE_GROUP="$group" PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh .; then
+              failed=1
+              # The next group's setup checks overwrite these logs.
+              for log in build/check-*fixtures.log build/check-*c-build.log; do
+                if [ -e "$log" ]; then cp "$log" "${log%.log}-$group.log"; fi
+              done
+            fi
           done
           exit "$failed"
       - name: Tail of every check log

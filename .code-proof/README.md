@@ -23,5 +23,6 @@ Each `INPUT.md` records the SHA-256 of the source and the `git show` command tha
 After the runs, the scripts were edited to change where they find the proof tool and write scratch files.
 
 - `difftest/run.sh` and `repro_original.sh` build the checkout they are in, not the commit in the table.
+- The four `difftest/driver.c` files and `add_diploid-layout/replay.c` need the `window_writer` struct, which `window_writer.h` no longer publishes. They compile at `3c1cea1` and earlier.
 - `difftest/run.sh` overwrites the recorded results. It needs `CODE_PROOF_BREEZE` to name a checkout of the proof tool, and this repository does not record which version was used.
 - `repro_original.sh` exits 42, its code for the violation, on the fixed code too. Its last check counts every sample that prints more than one subfield, including the correct `0|0:.:.:.:1`.

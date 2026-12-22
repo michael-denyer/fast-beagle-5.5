@@ -11,7 +11,7 @@ The bioconda package `fast-beagle` builds from the source tarball with the recip
 
 ## Cut a release
 
-1. Merge every change for the release into `main`, with the gate passing. The last pull request sets `version` and `date-released` in `CITATION.cff` and `context.version` in `release/conda/recipe.yaml` to the release's version. The `release-version` prek hook (`release/check-version.sh`) fails when the two versions differ.
+1. Merge every change for the release into `main`, with the gate passing. The gate on `main` runs on Linux only, and macOS runs on the pull request, unless that changes only documentation. To run the gate on macOS for the exact commit, run `gh workflow run gate.yml --ref main`. The last pull request sets `version` and `date-released` in `CITATION.cff` and `context.version` in `release/conda/recipe.yaml` to the release's version. The `release-version` prek hook (`release/check-version.sh`) fails when the two versions differ.
 2. As a repository administrator, tag the `main` commit `v5.5.<n>` and push the protected tag. The release workflow fails on a malformed or unprotected release tag, on a tag whose version differs from `CITATION.cff` or the recipe, on a commit that is not on `main`, and on a commit without a successful `gate` check run.
 
    ```bash
