@@ -1,37 +1,59 @@
-/* Compare the sample-major table with an independent step-at-a-time
- * search. In burn-in with <= 100 haplotypes the candidate cap admits the
- * entire group sharing the current sequence. */
+/* Compare the stage-1 sample-major table and the stage-2 rows with an
+ * independent search that compares sequences step by step. The candidate cap
+ * is 100 in burn-in, which admits every haplotype here, and 10 in stage 2,
+ * which splits the larger groups sharing the current sequence. */
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "blbutil/bit_array.h"
+#include "phase/low_freq_phase_ibs.h"
 #include "phase/pbwt_ibs_data.h"
 #include "phase/pbwt_phase_ibs.h"
 
-enum { TARGETS = 25, MAX_HAPS = 64, MAX_STEPS = 1541 };
+enum { TARGETS = 25, MAX_HAPS = 64, MAX_STEPS = 1541, BURNIN = 3, ITERATIONS = 12 };
 
-static int expected(const pbwt_batch *pb, const uint8_t *seq, int i, jrandom *r) {
+static uint8_t values[MAX_STEPS][MAX_HAPS];
+
+/* Samples 2k and 2k + 1 are IBS2 in the middle half of the steps. */
+static sample_seg ibs2_seg(int sample, int n_steps) {
+    return (sample_seg){sample ^ 1, n_steps / 4, 3 * n_steps / 4};
+}
+
+/* The steps over which two haplotypes match, from step as far as last. */
+static int match_steps(int h1, int h2, int step, int last) {
+    int inc = last < step ? -1 : 1;
+    int n = 0;
+    for (int j = step; j != last + inc && values[j][h1] == values[j][h2]; j += inc) ++n;
+    return n;
+}
+
+static int expected(const pbwt_batch *pb, int last, int cap, sample_seg ibs2, int i, jrandom *r) {
     int hap = pb->a[i];
     int first = i, end = i + 1;
-    while (first > 0 && seq[pb->a[first - 1]] == seq[hap]) --first;
-    while (end < pb->cs->snapshot->n_haps && seq[pb->a[end]] == seq[hap]) ++end;
+    while (end - first < cap) {
+        int left = first > 0 ? match_steps(hap, pb->a[first - 1], pb->step, last) : 0;
+        int right = end < pb->cs->snapshot->n_haps ? match_steps(hap, pb->a[end], pb->step, last) : 0;
+        if (left == 0 && right == 0) break;
+        if (right >= left) ++end;
+        else --first;
+    }
     int n = end - first;
     if (n == 1) return -1;
     int start = jrandom_next_int_bound(r, n);
     for (int j = 0; j < n; ++j) {
         int other = pb->a[first + (start + j) % n];
-        if (other / 2 != hap / 2) return other;
+        bool veto = other / 2 == ibs2.sample && ibs2.start <= pb->step && pb->step <= ibs2.incl_end;
+        if (other / 2 != hap / 2 && !veto) return other;
     }
     return -1;
 }
 
-static void check(int n_steps, int threads, int n_haps, bool bwd) {
-    static uint8_t values[MAX_STEPS][MAX_HAPS];
+static void check(int n_steps, int threads, int n_haps, bool bwd, bool stage2) {
     static uint64_t words[MAX_HAPS][(MAX_STEPS + 7) / 8];
     const uint64_t *haps[MAX_HAPS];
     int bits[MAX_STEPS + 1];
     for (int h = 0; h < n_haps; ++h) haps[h] = words[h];
-    static int ends[MAX_STEPS];
+    static int ends[MAX_STEPS], stage1_to2[MAX_STEPS];
     jrandom r;
     jrandom_init(&r, 123);
     for (int j = 0; j < n_steps; ++j) {
@@ -54,31 +76,52 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
     gt_rec target = {.n_haps = 2 * TARGETS};
     gt_rec *records[] = {&target};
     window w = {.targ = records};
-    int n_segs[TARGETS] = {0};
-    fixed_phase_data fpd = {.win = &w, .n_haps = n_haps, .ibs_step = 0.125f,
-            .stage1_hap_bits = bits, .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs}};
-    par p = {.nthreads = threads, .burnin = 3, .iterations = 12, .buffer = 0.5f};
-    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .seed = -99999, .it = bwd ? 0 : 1};
+    int n_segs[TARGETS];
+    sample_seg seg[TARGETS], *segs[TARGETS];
+    sample_phase samples[TARGETS];
+    for (int i = 0; i < TARGETS; ++i) {
+        n_segs[i] = 1;
+        seg[i] = ibs2_seg(i, n_steps);
+        segs[i] = &seg[i];
+        samples[i] = (sample_phase){.hap1 = words[2 * i], .hap2 = words[2 * i + 1]};
+    }
+    uint64_t *refs[MAX_HAPS];
+    for (int h = 2 * TARGETS; h < n_haps; ++h) refs[h - 2 * TARGETS] = words[h];
+    /* No marker has rare carriers, so stage 2 always takes a random neighbour. */
+    fixed_phase_data fpd = {.win = &w, .n_haps = n_haps, .n_ref_haps = n_haps - 2 * TARGETS, .stage1_ref_haps = refs,
+            .ibs_step = 0.125f, .n_stage1 = n_steps, .stage1_to2 = stage1_to2, .stage1_hap_bits = bits,
+            .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs, .segs = segs}};
+    par p = {.nthreads = threads, .burnin = BURNIN, .iterations = ITERATIONS, .buffer = 0.5f};
+    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .phase = samples, .seed = -99999,
+            .it = stage2 ? BURNIN + ITERATIONS : bwd ? 0 : 1};
     phase_snapshot snapshot = {.n_haps = n_haps, .haps = haps};
     coded_steps cs;
     coded_steps_init(&cs, &snapshot, &pd);
     pbwt_phase_ibs pi;
-    pbwt_phase_ibs_init(&pi, &pd, &cs, bwd);
+    low_freq_phase_ibs lf;
+    if (stage2) low_freq_phase_ibs_init(&lf, &pd);
+    else pbwt_phase_ibs_init(&pi, &pd, &cs, bwd);
     pbwt_ibs_data data;
     pbwt_ibs_data_init(&data, &pd, n_steps);
     for (int b = 0; b < data.n_batches; ++b) {
         pbwt_batch pb;
         pbwt_batch_init(&pb, &data, &cs, b, bwd);
+        /* A match counts as far as the end of the batch's buffer. */
+        int start = b * data.steps_per_batch, end = start + data.steps_per_batch;
+        int last = bwd ? end + data.n_overlap_steps - 1 : start - data.n_overlap_steps;
+        if (last < 0) last = 0;
+        if (last >= n_steps) last = n_steps - 1;
         while (pbwt_batch_next(&pb)) {
             jrandom_init(&r, jrandom_seed_plus(phase_data_seed(&pd), pb.step));
             for (int i = 0; i < n_haps; ++i) {
                 int h = pb.a[i];
                 if (h >= 2 * TARGETS) continue;
-                int want = expected(&pb, values[pb.step], i, &r);
-                int got = pbwt_sample_pairs(&pi, h / 2)[pb.step].hap[h % 2];
+                int want = expected(&pb, last, stage2 ? 10 : 100, ibs2_seg(h / 2, n_steps), i, &r);
+                int got = stage2 ? (bwd ? lf.bwd : lf.fwd)[pb.step][h]
+                                 : pbwt_sample_pairs(&pi, h / 2)[pb.step].hap[h % 2];
                 if (got != want) {
-                    fprintf(stderr, "FAIL steps=%d threads=%d bwd=%d step=%d h=%d: got %d, want %d\n",
-                            n_steps, threads, bwd, pb.step, h, got, want);
+                    fprintf(stderr, "FAIL stage=%d steps=%d threads=%d bwd=%d step=%d h=%d: got %d, want %d\n",
+                            stage2 ? 2 : 1, n_steps, threads, bwd, pb.step, h, got, want);
                     exit(1);
                 }
             }
@@ -86,7 +129,8 @@ static void check(int n_steps, int threads, int n_haps, bool bwd) {
         pbwt_batch_free(&pb);
     }
     coded_steps_free(&cs);
-    pbwt_phase_ibs_free(&pi);
+    if (stage2) low_freq_phase_ibs_free(&lf);
+    else pbwt_phase_ibs_free(&pi);
 }
 
 /* Compare first-seen hash IDs with the stored rows, including target and
@@ -150,18 +194,19 @@ int main(void) {
     check_codes(1);
     check_codes(18);
     for (int bwd = 0; bwd <= 1; ++bwd) {
-        for (int ref = 0; ref <= 1; ++ref) {
-            int n = ref ? MAX_HAPS : 2 * TARGETS;
+        for (int k = 0; k < 4; ++k) {
+            int n = k & 1 ? MAX_HAPS : 2 * TARGETS;
+            bool stage2 = k >> 1;
             /* Direct stores, first two-row tile, and full or partial 16-row tiles. */
-            check(1, 1, n, bwd);
-            check(17, 64, n, bwd);
-            check(63, 1, n, bwd);
-            check(64, 1, n, bwd);
-            check(65, 1, n, bwd);
-            check(511, 1, n, bwd);
-            check(512, 1, n, bwd);
-            check(513, 1, n, bwd);
-            check(MAX_STEPS, 3, n, bwd);
+            check(1, 1, n, bwd, stage2);
+            check(17, 64, n, bwd, stage2);
+            check(63, 1, n, bwd, stage2);
+            check(64, 1, n, bwd, stage2);
+            check(65, 1, n, bwd, stage2);
+            check(511, 1, n, bwd, stage2);
+            check(512, 1, n, bwd, stage2);
+            check(513, 1, n, bwd, stage2);
+            check(MAX_STEPS, 3, n, bwd, stage2);
         }
     }
     puts("PASS PBWT sample-ordered neighbours");

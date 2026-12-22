@@ -34,14 +34,6 @@ typedef struct {
     int *scratch;       /* sorted prefix positions of one carrier list */
 } search;
 
-static int min_int(int a, int b) {
-    return a < b ? a : b;
-}
-
-static int max_int(int a, int b) {
-    return a > b ? a : b;
-}
-
 /* setIToPrevNextI: for each haplotype position in the PBWT, the nearest
  * position above and below whose haplotype carries a rare allele it carries,
  * at a marker from this stage-1 step up to the next. */
@@ -145,71 +137,22 @@ static int best_bwd_stage2_index(const search *s, int step, int i, const int *a,
     return prev_match_incl_end > next_match_incl_end && best_prev_match != -1 ? best_prev_match : best_next_match;
 }
 
-/* A random haplotype in positions [i_start, i_end) not IBS2 with a[i]. */
-static int get_match(const search *s, int step, int i, int i_start, int i_end, const int *a, jrandom *r) {
-    int i_length = i_end - i_start;
-    if (i_length == 1) return -1;
-    int match = -1;
-    int index = i_start + jrandom_next_int_bound(r, i_length);
-    for (int j = 0; j < i_length && match == -1; ++j) {
-        if (!are_ibs2(s, step, a[i], a[index])) match = a[index];
-        if (++index == i_end) index = i_start;
-    }
-    return match;
-}
-
-static int *bwd_ibs_haps(search *s, int step, const int *a, int *d) {
+/* A carrier-sharing neighbour when one qualifies, else a random one of the
+ * nearest n_candidates, as stage 1 chooses. */
+static int *ibs_haps_at(search *s, int step, const int *a, int *d, bool bwd) {
     jrandom r;
     jrandom_init(&r, jrandom_seed_plus(phase_data_seed(s->pd), step));
     int *selected = util_malloc((size_t)s->n_targ_haps * sizeof *selected);
-    d[s->n_haps] = step - 1;
+    d[s->n_haps] = bwd ? step - 1 : step + 1;
     for (int i = 0; i < s->n_haps; ++i) {
         if (a[i] >= s->n_targ_haps) continue;
-        int best_i = best_bwd_stage2_index(s, step, i, a, d);
+        int best_i = bwd ? best_bwd_stage2_index(s, step, i, a, d) : best_fwd_stage2_index(s, step, i, a, d);
         if (best_i >= 0) {
             selected[a[i]] = a[best_i];
             continue;
         }
-        int u = i;
-        int v = i + 1;
-        int u_next_match_end = d[u];
-        int v_next_match_end = d[v];
-        while (v - u < s->data->n_candidates && (step <= u_next_match_end || step <= v_next_match_end)) {
-            if (u_next_match_end <= v_next_match_end) {
-                v_next_match_end = min_int(d[++v], v_next_match_end);
-            } else {
-                u_next_match_end = min_int(d[--u], u_next_match_end);
-            }
-        }
-        selected[a[i]] = get_match(s, step, i, u, v, a, &r);
-    }
-    return selected;
-}
-
-static int *fwd_ibs_haps(search *s, int step, const int *a, int *d) {
-    jrandom r;
-    jrandom_init(&r, jrandom_seed_plus(phase_data_seed(s->pd), step));
-    int *selected = util_malloc((size_t)s->n_targ_haps * sizeof *selected);
-    d[s->n_haps] = step + 1;
-    for (int i = 0; i < s->n_haps; ++i) {
-        if (a[i] >= s->n_targ_haps) continue;
-        int best_i = best_fwd_stage2_index(s, step, i, a, d);
-        if (best_i >= 0) {
-            selected[a[i]] = a[best_i];
-            continue;
-        }
-        int u = i;
-        int v = i + 1;
-        int u_next_match_start = d[u];
-        int v_next_match_start = d[v];
-        while (v - u < s->data->n_candidates && (u_next_match_start <= step || v_next_match_start <= step)) {
-            if (v_next_match_start <= u_next_match_start) {
-                v_next_match_start = max_int(d[++v], v_next_match_start);
-            } else {
-                u_next_match_start = max_int(d[--u], u_next_match_start);
-            }
-        }
-        selected[a[i]] = get_match(s, step, i, u, v, a, &r);
+        hap_interval iv = pbwt_scan_interval(d, i, step, s->data->n_candidates, bwd);
+        selected[a[i]] = pbwt_select_hap(s->pd->fpd, step, a, i, iv.u, iv.v, &r);
     }
     return selected;
 }
@@ -226,8 +169,7 @@ static void batch_task(void *worker, int b) {
     pbwt_batch_init(&pb, bw->s.data, bw->s.cs, b, bw->use_bwd);
     while (pbwt_batch_next(&pb)) {
         set_i_to_prev_next_i(&bw->s, pb.step, pb.a);
-        bw->haps[pb.step] = bw->use_bwd ? bwd_ibs_haps(&bw->s, pb.step, pb.a, pb.d)
-                                        : fwd_ibs_haps(&bw->s, pb.step, pb.a, pb.d);
+        bw->haps[pb.step] = ibs_haps_at(&bw->s, pb.step, pb.a, pb.d, bw->use_bwd);
     }
     pbwt_batch_free(&pb);
 }

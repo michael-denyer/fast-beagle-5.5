@@ -22,14 +22,6 @@ static const int MIN_PHASE_CANDIDATES = 5;
 static const int STAGE2_CANDIDATES = 10;
 static const float MAX_BACKOFF_CM = 0.3f;
 
-static int min_int(int a, int b) {
-    return a < b ? a : b;
-}
-
-static int max_int(int a, int b) {
-    return a > b ? a : b;
-}
-
 /* PbwtIbsData.nCandidates1 */
 static int n_candidates1(const phase_data *pd) {
     const par *p = pd->par;
