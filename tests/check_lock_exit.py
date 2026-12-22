@@ -15,8 +15,8 @@ before its own util_exit.
 
 The check errs towards failing: functions that share a name count as one, and
 a call through a struct member or a parameter counts as reaching util_exit. It
-does not see a call through a local function-pointer variable, and it takes an
-unlock that is the whole body of an if without braces as a release.
+does not see a call through a local or file-scope function-pointer variable, and
+it takes an unlock that is the whole body of an if without braces as a release.
 """
 
 import re
