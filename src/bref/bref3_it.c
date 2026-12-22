@@ -277,17 +277,12 @@ static void read_hap_record(bref3_it *it, ref_gt_rec *rec, seq_group *g) {
  * hapIndices): the major allele is the one whose list is absent. */
 static void read_allele_record(bref3_it *it, ref_gt_rec *rec) {
     int n_alleles = marker_n_alleles(&rec->marker);
-    rec->kind = n_alleles == 2 ? REF_TWO_ALLELE : REF_ALLELE;
-    rec->hap_list_len = util_malloc((size_t)n_alleles * sizeof *rec->hap_list_len);
-    rec->hap_lists = util_malloc((size_t)n_alleles * sizeof *rec->hap_lists);
-    rec->major_allele = -1;
+    hap_lists lists = hap_lists_new(n_alleles);
     for (int a = 0; a < n_alleles; ++a) {
         int len = read_int(it);
-        rec->hap_list_len[a] = 0;
-        rec->hap_lists[a] = NULL;
         if (len == -1) {
-            if (rec->major_allele != -1) util_exit("java.lang.IllegalArgumentException: invalid array");
-            rec->major_allele = a;
+            if (lists.major != -1) util_exit("java.lang.IllegalArgumentException: invalid array");
+            lists.major = a;
             continue;
         }
         if (len < 0) util_exit("java.lang.NegativeArraySizeException: %d", len);
@@ -310,10 +305,10 @@ static void read_allele_record(bref3_it *it, ref_gt_rec *rec) {
                 list[n++] = kept;
             }
         }
-        rec->hap_list_len[a] = n;
-        rec->hap_lists[a] = list;
+        lists.haps[a] = (int_list){list, n, (int)cap};
     }
-    if (rec->major_allele == -1) util_exit("java.lang.IllegalArgumentException: invalid array");
+    if (lists.major == -1) util_exit("java.lang.IllegalArgumentException: invalid array");
+    ref_gt_rec_set_allele_coded(rec, lists);
 }
 
 /* Bref3Reader.readBlock(dataIn, buffer, nRecs) */

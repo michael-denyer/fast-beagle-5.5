@@ -35,7 +35,7 @@ JCOMPAT_FIXTURES := random math numbers utf8 parse parseint pqueue search
 LIBDEFLATE_OBJ := $(patsubst %.c,build/obj/%.o,$(wildcard third_party/libdeflate/lib/*.c third_party/libdeflate/lib/*/*.c))
 BEAGLE_OBJ := $(sort $(patsubst src/%.c,build/obj/%.o,$(wildcard src/*/*.c)) $(JCOMPAT_OBJ) $(LIBDEFLATE_OBJ))
 
-.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-tracker-model check-oom check-interval check-markers check-line-reader check-block-reader check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
+.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-tracker-model check-oom check-interval check-markers check-line-reader check-block-reader check-gt-rec check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: build/beagle
@@ -193,6 +193,13 @@ build/blbutil/line_reader_test: tests/blbutil/line_reader_test.c build/obj/blbut
 
 check-block-reader: build/vcf/block_reader_test
 	./build/vcf/block_reader_test
+
+check-gt-rec: build/vcf/gt_rec_test
+	./build/vcf/gt_rec_test
+
+build/vcf/gt_rec_test: tests/vcf/gt_rec_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
+	@mkdir -p $(@D)
+	$(LINK)
 
 check-sliding-window: build/vcf/sliding_window_test
 	./build/vcf/sliding_window_test

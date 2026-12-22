@@ -50,10 +50,10 @@ static int_list targ_block_end(const window *w) {
     int_list ends = {0};
     const seq_group *last = NULL;
     for (int j = 0; j < w->n_targ; ++j) {
-        const ref_gt_rec *rec = restricted_ref(w, j);
-        if (rec->kind == REF_HAP && rec->group != last) {
+        const seq_coding *seqs = ref_gt_rec_seqs(restricted_ref(w, j));
+        if (seqs != NULL && seqs->group != last) {
             if (last != NULL) int_list_add(&ends, j);
-            last = rec->group;
+            last = seqs->group;
         }
     }
     int_list_add(&ends, w->n_targ);
@@ -104,14 +104,16 @@ static int code_targ(const imp_data *id, int start, int end, int **seq_map, int 
     return seq_cnt;
 }
 
-static bool is_hap_coded(const window *w, int start, int end) {
-    const ref_gt_rec *first = restricted_ref(w, start);
-    if (first->kind != REF_HAP) return false;
-    for (int m = start + 1; m < end; ++m) {
-        const ref_gt_rec *rec = restricted_ref(w, m);
-        if (rec->kind != REF_HAP || rec->group != first->group) return false;
+/* The group that codes the reference record of every target marker in
+ * [start, end), or NULL if they do not share one. */
+static const seq_group *shared_group(const window *w, int start, int end) {
+    const seq_group *group = NULL;
+    for (int m = start; m < end; ++m) {
+        const seq_coding *seqs = ref_gt_rec_seqs(restricted_ref(w, m));
+        if (seqs == NULL || (m > start && seqs->group != group)) return NULL;
+        group = seqs->group;
     }
-    return true;
+    return group;
 }
 
 /* HaplotypeCoder.run: the reference haplotypes follow the target sequences'
@@ -122,24 +124,23 @@ static void code_cluster(const imp_data *id, int start, int end, hap_seq_map *hs
     int **seq_map = util_malloc((size_t)n * sizeof *seq_map);
     hs->targ_seq = util_malloc((size_t)id->n_targ_haps * sizeof *hs->targ_seq);
     hs->n_seq = code_targ(id, start, end, seq_map, hs->targ_seq);
-    if (is_hap_coded(w, start, end)) {
-        const ref_gt_rec *first = restricted_ref(w, start);
-        hs->group = first->group;
-        int n_seq1 = first->group->n_seq;
+    hs->group = shared_group(w, start, end);
+    if (hs->group != NULL) {
+        int n_seq1 = hs->group->n_seq;
         hs->ref_seq = util_malloc((size_t)n_seq1 * sizeof *hs->ref_seq);
         for (int s = 0; s < n_seq1; ++s) hs->ref_seq[s] = 1;
         for (int j = 0; j < n; ++j) {
             const ref_gt_rec *rec = restricted_ref(w, start + j);
             int n_alleles = marker_n_alleles(&rec->marker);
+            const uint8_t *seq_to_allele = ref_gt_rec_seqs(rec)->to_allele;
             for (int s = 0; s < n_seq1; ++s) {
                 if (hs->ref_seq[s] > 0) {
-                    size_t index = (size_t)hs->ref_seq[s] * (size_t)n_alleles + (size_t)rec->seq_to_allele[s];
+                    size_t index = (size_t)hs->ref_seq[s] * (size_t)n_alleles + (size_t)seq_to_allele[s];
                     hs->ref_seq[s] = seq_map[j][index];
                 }
             }
         }
     } else {
-        hs->group = NULL;
         hs->ref_seq = util_malloc((size_t)id->n_ref_haps * sizeof *hs->ref_seq);
         for (int h = 0; h < id->n_ref_haps; ++h) hs->ref_seq[h] = 1;
         for (int j = 0; j < n; ++j) {

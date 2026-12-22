@@ -16,31 +16,35 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "blbutil/int_list.h"
+#include "vcf/hap_lists.h"
 #include "vcf/marker.h"
 #include "vcf/vcf_header.h"
 
-/* The Java class TO_LOWMEM_GT_REC chooses: a low-frequency record keeps the
+/* The form TO_LOWMEM_GT_REC chooses: a low-frequency record keeps the
  * haplotypes carrying each non-major allele, any other keeps every allele in
- * a bit array. The choice is part of the trace because later stages branch on
- * the record class. */
-typedef enum { GT_LOW_MAF_DIALLELIC, GT_LOW_MAF, GT_BIT_ARRAY } gt_rec_kind;
+ * a bit array. */
+typedef enum { GT_LOW_MAF, GT_BIT_ARRAY } gt_rec_kind;
 
 /* A target VCF record. A haploid sample's allele fills both of its haplotypes.
  * Phase is one flag per record: false if any genotype is unphased or missing. */
 typedef struct {
     atomic_int refs;        /* owners; see gt_rec_release */
     marker marker;
-    gt_rec_kind kind;
     bool is_phased;
     int n_haps;
-    int major_allele;
-    int n_missing;
-    int *missing;           /* increasing sample indices with a missing allele */
-    int *hap_list_len;      /* low-MAF kinds: per allele, 0 for the major allele */
-    int **hap_lists;        /* low-MAF kinds: increasing haplotypes carrying each non-major allele */
-    int bits_per_allele;    /* bit-array kind */
-    uint64_t *allele_bits;  /* bit-array kind */
-    uint64_t *missing_bits; /* bit-array kind: one bit per sample */
+    gt_rec_kind kind;       /* which union member holds the alleles */
+    union {
+        struct {
+            hap_lists lists;
+            int_list missing;   /* increasing sample indices with a missing allele */
+        } low_maf;
+        struct {
+            int bits_per_allele;
+            uint64_t *alleles;
+            uint64_t *missing;  /* one bit per sample */
+        } bits;
+    };
 } gt_rec;
 
 /* Parses a target record as TO_LOWMEM_GT_REC does, exiting with Java's message
