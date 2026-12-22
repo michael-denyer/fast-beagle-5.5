@@ -22,7 +22,6 @@
 #include <htslib/kstring.h>
 #include <libdeflate.h>
 
-#include "bgen/bgen_files.h"
 #include "bgen/plink2_num.h"
 #include "blbutil/utilities.h"
 
@@ -139,6 +138,14 @@ void bgen_writer_check_chrom(bgen_writer *bw, const char *chrom) {
     }
 }
 
+static FILE *open_file(const run_outputs *out, run_output_file file) {
+    const char *path = run_outputs_path(out, file), *conflict;
+    FILE *f = run_outputs_open_stream(out, file, &conflict);
+    if (conflict) util_exit(PROGRAM ": output file %s aliases %s", path, conflict);
+    if (f == NULL) util_exit("Error opening %s", path);
+    return f;
+}
+
 bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const samples *s) {
     if (p->bgen == BGEN_PLINK2) {
         for (int j = 0; j < s->n; ++j)
@@ -162,10 +169,8 @@ bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const sample
     bw->n_missing = util_malloc((size_t)(s->n > 0 ? s->n : 1) * sizeof *bw->n_missing);
     for (int j = 0; j < s->n; ++j) bw->n_missing[j] = 0;
     bw->chrom_index = -1;
-    bw->bgen = bgen_files_open(bw->outputs, RUN_OUTPUT_BGEN);
-    if (bw->bgen == NULL) util_exit("Error opening %s", bw->bgen_path);
-    bw->info_file = bgen_files_open(bw->outputs, RUN_OUTPUT_INFO);
-    if (bw->info_file == NULL) util_exit("Error opening %s", bw->info_path);
+    bw->bgen = open_file(out, RUN_OUTPUT_BGEN);
+    bw->info_file = open_file(out, RUN_OUTPUT_INFO);
     fputs("CHROM\tPOS\tID\tREF\tALT\tDR2\tAF\tIMP\n", bw->info_file);
 
     uint32_t sample_block_len = 8;
@@ -693,8 +698,7 @@ void bgen_writer_put(bgen_writer *bw, bgen_rec *rec) {
 
 /* ExportOxSample: no phenotypes, FID 0, sex unknown. */
 static void write_sample_file(bgen_writer *bw) {
-    FILE *f = bgen_files_open(bw->outputs, RUN_OUTPUT_SAMPLE);
-    if (f == NULL) util_exit("Error opening %s", bw->sample_path);
+    FILE *f = open_file(bw->outputs, RUN_OUTPUT_SAMPLE);
     fputs("ID_1 ID_2 missing sex\n0 0 0 D\n", f);
     double recip = bw->n_variants == 0 ? 0.0 : 1.0 / (double)bw->n_variants;
     char buf[16];
@@ -719,7 +723,7 @@ void bgen_writer_close(bgen_writer *bw) {
     if (fclose(bw->bgen) != 0) util_exit("Error writing %s", bw->bgen_path);
     if (fclose(bw->info_file) != 0) util_exit("Error writing %s", bw->info_path);
     write_sample_file(bw);
-    bgen_files_complete();
+    run_outputs_complete_bgen(bw->outputs);
     free(bw->rec.s);
     free(bw->n_missing);
     free(bw);

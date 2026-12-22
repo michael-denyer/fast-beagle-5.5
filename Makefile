@@ -101,7 +101,7 @@ build/output/record_fixture: tests/output/record_fixture.c $(filter-out build/ob
 check-bgen-files: build/output/bgen_files_fixture
 	python3 -B tests/check_bgen_files.py
 
-build/output/bgen_files_fixture: tests/output/bgen_files_fixture.c build/obj/bgen/bgen_files.o build/obj/main/run_outputs.o build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
+build/output/bgen_files_fixture: tests/output/bgen_files_fixture.c build/obj/main/run_outputs.o build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
 	@mkdir -p $(@D)
 	$(LINK)
 

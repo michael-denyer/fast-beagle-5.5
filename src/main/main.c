@@ -11,7 +11,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "bgen/bgen_files.h"
 #include "blbutil/trace.h"
 #include "blbutil/utilities.h"
 #include "imp/imp_data.h"
@@ -149,7 +148,6 @@ int main(int argc, char **argv) {
     beagle_run run = {.p = &p};
     run_stats_open(&run.rs, &p, outputs, argv[0]);
     run_outputs_stage(outputs, &p);
-    bgen_files_register_cleanup();
     run.sw = sliding_window_open(&p);
     window_writer_open(&run.ww, &p, outputs, sliding_window_targ_samples(run.sw));
     jrandom rand;

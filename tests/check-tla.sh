@@ -15,7 +15,7 @@
 # shellcheck disable=SC2329  # the function named after each spec is called through SPECS
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit BgenCleanup OutputPublish OutputCleanup VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
+SPECS=(ParallelOrdered BlockReader SlidingWindow FatalExit OutputPublish OutputCleanup VcfIt LineReader Bref3It RefSeqGroup WindowChain VcfIndex BgenWriter PhasingSchedule ClusterLifecycle HmmPass CompHapTracker)
 [ $# -gt 0 ] || set -- "${SPECS[@]}"
 for spec in "$@"; do
   known=0
@@ -156,13 +156,6 @@ EOF
   done
 }
 
-BgenCleanup() {
-  check BgenCleanup "members=3" \
-    "TypeOK NoPartialAfterCleanup CompletedSurvive" "Terminates" <<EOF
-  Members = {bgen, info, sample}
-EOF
-}
-
 OutputPublish() {
   for n in 2 5; do
     check OutputPublish "members=$n" \
@@ -262,8 +255,6 @@ EOF
 }
 
 BgenWriter() {
-  # BgenWriter.tla instantiates BgenCleanup, and check copies only the spec it runs.
-  cp "$ROOT/tla/BgenCleanup.tla" "$OUT/"
   # records chromosomes autosomes
   for model in "0 1 {1}" "2 2 {1}" "3 2 {1}" "2 3 {1,2}"; do
     read -r n nc au <<< "$model"

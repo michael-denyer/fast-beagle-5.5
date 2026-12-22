@@ -39,11 +39,13 @@ struct run_outputs {
     const char *inputs[7];
 };
 
+static bool in_bgen_group(run_output_file file) {
+    return file == RUN_OUTPUT_BGEN || file == RUN_OUTPUT_INFO || file == RUN_OUTPUT_SAMPLE;
+}
+
 static bool enabled(const par *p, run_output_file file) {
     if (file == RUN_OUTPUT_TBI) return p->tbi;
-    if (file == RUN_OUTPUT_BGEN || file == RUN_OUTPUT_INFO || file == RUN_OUTPUT_SAMPLE)
-        return p->bgen != BGEN_NONE;
-    return true;
+    return !in_bgen_group(file) || p->bgen != BGEN_NONE;
 }
 
 static char *destination(const par *p, run_output_file file) {
@@ -138,18 +140,20 @@ const char *run_outputs_work_path(const run_outputs *out, run_output_file file) 
     return out->files[file].work ? out->files[file].work : out->paths[file];
 }
 
-/* The lock decides who takes the armed work files: main publishes them, or
- * exit() or the interrupt thread removes them. Backups survive a failed rollback. */
+/* The files that an early end of the run removes: every staged file, and each
+ * BGEN file written in place until its group is complete. The lock decides who
+ * takes them: main publishes the staged files, or exit() or the interrupt
+ * thread removes them all. Backups survive a failed rollback. */
 static struct {
     pthread_mutex_t lock;
-    bool armed;
+    bool armed;            /* from run_outputs_stage until the files are taken, once */
     sigset_t interrupts;   /* blocked on every thread; await_interrupt takes them */
-    char *dir, *work[RUN_OUTPUT_COUNT];
+    char *dir;             /* of the staged files, or NULL */
+    const char *work[RUN_OUTPUT_COUNT];
 } cleanup = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
-/* The caller holds the lock. Main creates work files without it, because
- * opening a FIFO destination can block, so one can appear after its unlink.
- * Main creates each at most once, so the passes end. */
+/* The caller holds the lock. Main creates staged files without it, so one can
+ * appear after its unlink. Main creates each at most once, so the passes end. */
 static void remove_work(void) {
     if (!cleanup.armed) return;
     cleanup.armed = false;
@@ -157,7 +161,7 @@ static void remove_work(void) {
         for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
             if (cleanup.work[f]) unlink(cleanup.work[f]);
         }
-        if (rmdir(cleanup.dir) == 0 || (errno != ENOTEMPTY && errno != EEXIST)) return;
+        if (!cleanup.dir || rmdir(cleanup.dir) == 0 || (errno != ENOTEMPTY && errno != EEXIST)) return;
     }
 }
 
@@ -180,7 +184,7 @@ static void *await_interrupt(void *arg) {
 }
 
 /* The interrupts that end a batch job, without any inherited as ignored, as from nohup. */
-static void hold_interrupts(sigset_t *mask) {
+static void hold_interrupts(void) {
     static const int signals[] = {SIGHUP, SIGINT, SIGTERM};
     sigemptyset(&cleanup.interrupts);
     for (size_t j = 0; j < sizeof signals / sizeof *signals; ++j) {
@@ -188,7 +192,7 @@ static void hold_interrupts(sigset_t *mask) {
         if (sigaction(signals[j], NULL, &old) == 0 && old.sa_handler != SIG_IGN)
             sigaddset(&cleanup.interrupts, signals[j]);
     }
-    pthread_sigmask(SIG_BLOCK, &cleanup.interrupts, mask);
+    pthread_sigmask(SIG_BLOCK, &cleanup.interrupts, NULL);
 }
 
 static bool may_assign_group(gid_t gid) {
@@ -220,26 +224,13 @@ static char *staged_path(const char *dir, const char *stem, int file) {
     return path;
 }
 
-/* Only reruns need a second generation. Keep logs live and the existing
- * direct-write semantics for devices, links, files a rename could not
- * recreate and directories that refuse new entries. The index follows its VCF. */
-void run_outputs_stage(run_outputs *out, const par *p) {
-    bool replacing = false;
-    for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
-        if (!out->paths[f] || f == RUN_OUTPUT_LOG) continue;
-        replacement *r = &out->files[f];
-        r->existed = lstat(out->paths[f], &r->prior) == 0;
-        if (!r->existed && errno != ENOENT) util_exit("Error opening %s", out->paths[f]);
-        if (f != RUN_OUTPUT_TBI && r->existed && own_file(&r->prior)) replacing = true;
-    }
-    if (!replacing) return;
-
+/* Keep logs live and the existing direct-write semantics for devices, links,
+ * files a rename could not recreate and directories that refuse new entries.
+ * The index follows its VCF. */
+static void stage_files(run_outputs *out, const par *p) {
     size_t len = strlen(p->out) + sizeof ".tmp.XXXXXX";
     out->staging_dir = util_malloc(len);
     snprintf(out->staging_dir, len, "%s.tmp.XXXXXX", p->out);
-    /* Main is the only thread, so every later thread inherits the mask. */
-    sigset_t mask;
-    hold_interrupts(&mask);
     if (!mkdtemp(out->staging_dir)) {
         if (errno != EACCES && errno != EPERM) util_exit("Error staging %s: %s", p->out, strerror(errno));
         /* Direct writes recreate the index and create any missing output after
@@ -257,16 +248,11 @@ void run_outputs_stage(run_outputs *out, const par *p) {
         }
         free(out->staging_dir);
         out->staging_dir = NULL;
-        pthread_sigmask(SIG_SETMASK, &mask, NULL);
         return;
     }
     cleanup.dir = util_strndup(out->staging_dir, len);
-    cleanup.armed = true;
     struct stat dir;
-    if (atexit(discard_work) != 0 || stat(out->staging_dir, &dir) != 0) {
-        discard_work();
-        util_exit("Error staging %s", p->out);
-    }
+    if (stat(out->staging_dir, &dir) != 0) util_exit("Error staging %s", p->out);
     out->write_index = p->tbi;
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
         if (!out->paths[f] || f == RUN_OUTPUT_LOG) continue;
@@ -282,6 +268,25 @@ void run_outputs_stage(run_outputs *out, const par *p) {
         cleanup.work[f] = util_strndup(r->work, strlen(r->work));
         if (r->existed) r->backup = staged_path(out->staging_dir, "old", f);
     }
+}
+
+void run_outputs_stage(run_outputs *out, const par *p) {
+    bool replacing = false;
+    for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
+        if (!out->paths[f] || f == RUN_OUTPUT_LOG) continue;
+        replacement *r = &out->files[f];
+        r->existed = lstat(out->paths[f], &r->prior) == 0;
+        if (!r->existed && errno != ENOENT) util_exit("Error opening %s", out->paths[f]);
+        if (f != RUN_OUTPUT_TBI && r->existed && own_file(&r->prior)) replacing = true;
+    }
+    /* Only reruns need a second generation, and only a BGEN group is removed without one. */
+    if (!replacing && p->bgen == BGEN_NONE) return;
+
+    /* Main is the only thread, so every later thread inherits the mask. */
+    hold_interrupts();
+    if (atexit(discard_work) != 0) util_exit("Error staging %s", p->out);
+    cleanup.armed = true;
+    if (replacing) stage_files(out, p);
     pthread_t thread;
     if (pthread_create(&thread, NULL, await_interrupt, NULL) != 0) util_exit("Error staging %s", p->out);
     pthread_detach(thread);
@@ -371,12 +376,43 @@ void run_outputs_publish(run_outputs *out) {
     if (leftover) util_exit("Error removing previous output %s", leftover);
 }
 
+/* Creates a BGEN file and records it for removal in one step under the lock:
+ * the cleanup could not find a file created just after it ran. O_EXCL fails on
+ * an existing FIFO, where a plain open could block and keep the lock. */
+static int create_bgen(const char *path, run_output_file file) {
+    int fd = -1;
+    pthread_mutex_lock(&cleanup.lock);
+    errno = ECANCELED;
+    if (cleanup.armed) fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd >= 0) cleanup.work[file] = path;
+    pthread_mutex_unlock(&cleanup.lock);
+    return fd;
+}
+
+/* Returns false once the cleanup has run. */
+static bool record_bgen(const char *path, run_output_file file) {
+    pthread_mutex_lock(&cleanup.lock);
+    bool armed = cleanup.armed;
+    if (armed) cleanup.work[file] = path;
+    pthread_mutex_unlock(&cleanup.lock);
+    return armed;
+}
+
+void run_outputs_complete_bgen(const run_outputs *out) {
+    pthread_mutex_lock(&cleanup.lock);
+    for (run_output_file file = 0; file < RUN_OUTPUT_COUNT; ++file)
+        if (!out->files[file].work) cleanup.work[file] = NULL;
+    pthread_mutex_unlock(&cleanup.lock);
+}
+
 /* Opening without O_TRUNC gives a previously dangling link an inode. Check
  * that inode before either writer can change its contents. A trace seam
  * has no fixed output slot and must be checked against every destination. */
 static int open_fd(const run_outputs *out, const char *path, run_output_file self, const char **conflict, struct stat *st) {
     *conflict = NULL;
-    int fd = open(path, O_WRONLY | O_CREAT, 0666);
+    bool removable = in_bgen_group(self) && !out->files[self].work;
+    int fd = removable ? create_bgen(path, self) : -1;
+    if (!removable || (fd < 0 && errno == EEXIST)) fd = open(path, O_WRONLY | O_CREAT, 0666);
     if (fd < 0) return -1;
     if (fstat(fd, st) != 0) goto fail;
     for (size_t j = 0; j < sizeof out->inputs / sizeof *out->inputs; ++j) {
@@ -394,6 +430,7 @@ static int open_fd(const run_outputs *out, const char *path, run_output_file sel
             }
         }
     }
+    if (removable && !record_bgen(path, self)) goto fail;
     return fd;
 
 fail:

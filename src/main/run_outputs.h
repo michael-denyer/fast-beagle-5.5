@@ -19,16 +19,22 @@ typedef enum {
 run_outputs *run_outputs_new(const par *p);
 /* Paths include an existing tabix index scheduled for invalidation. */
 const char *run_outputs_path(const run_outputs *out, run_output_file file);
-/* Before starting workers, stage replacements of ordinary data files.
+/* Before starting workers and opening any BGEN file, stage replacements of
+ * ordinary data files. From then on exit() on any thread, SIGHUP, SIGINT and
+ * SIGTERM remove the staged files and a partial BGEN group.
  * Publish after closing every writer, before closing the log. */
 void run_outputs_stage(run_outputs *out, const par *p);
 void run_outputs_publish(run_outputs *out);
 const char *run_outputs_work_path(const run_outputs *out, run_output_file file);
 /* Open and check the actual destination before truncation. Direct VCF
  * writes invalidate the old index. Stream opens return NULL on error and set
- * conflict to the borrowed path that aliases this output, if any. */
+ * conflict to the borrowed path that aliases this output, if any. A BGEN
+ * file written in place is removed unless run_outputs_complete_bgen runs
+ * first, and cannot be opened after the removal. */
 int run_outputs_open_vcf(const run_outputs *out);
 FILE *run_outputs_open_stream(const run_outputs *out, run_output_file file, const char **conflict);
+/* After every BGEN file is written and closed. */
+void run_outputs_complete_bgen(const run_outputs *out);
 FILE *run_outputs_open_trace(const run_outputs *out, const char *path, const char **conflict);
 void run_outputs_free(run_outputs *out);
 

@@ -4,16 +4,16 @@
 
 mutation remove_work makes one pass, so a work file that main creates after its unlink stays
 detects EndBeforePublication
--     /\ IF dir /\ ~Empty /\ pass < 3
+-     /\ IF dir /\ ~Empty /\ pass < 4
 +     /\ IF FALSE
 
 mutation the interrupts are blocked after mkdtemp, not before it
 detects EndBeforePublication
 -     /\ proc = "running" /\ ~signal /\ signal' = TRUE
--     /\ UNCHANGED <<inputs, lock, armed, removal, proc, exiting, finished, disk, pc, i, moves, phase, early>>
+-     /\ UNCHANGED <<inputs, group, lock, armed, removal, proc, exiting, disk, pc, i, moves, phase, early>>
 +     /\ proc = "running" /\ ~signal /\ signal' = TRUE
 +     /\ proc' = IF pc[Main] = "start" THEN "signal" ELSE proc
-+     /\ UNCHANGED <<inputs, lock, armed, removal, exiting, finished, disk, pc, i, moves, phase, early>>
++     /\ UNCHANGED <<inputs, group, lock, armed, removal, exiting, disk, pc, i, moves, phase, early>>
 
 mutation await_interrupt raises the signal without removing the work files
 detects EndBeforePublication
@@ -49,7 +49,7 @@ detects Terminates
 
 mutation remove_work unlinks the destinations as well
 detects SuccessPublishes
--     /\ newLoc' = [newLoc EXCEPT ![Unlinks[u]] = IF @ = "work" THEN "gone" ELSE @]
+-     /\ newLoc' = [newLoc EXCEPT ![Unlinks[u]] = IF @ = "work" \/ Unlinks[u] \in recorded THEN "gone" ELSE @]
 +     /\ newLoc' = [newLoc EXCEPT ![Unlinks[u]] = IF @ \in {"work", "dest"} THEN "gone" ELSE @]
 
 mutation publication leaves the backups after success
@@ -69,5 +69,38 @@ detects RollbackRestores
 
 mutation the rollback starts one past the last output
 detects TypeOK
--     /\ i' = 3 /\ Goto(Main, "rollback")
-+     /\ i' = 4 /\ Goto(Main, "rollback")
+-     /\ i' = 4 /\ Goto(Main, "rollback")
++     /\ i' = 5 /\ Goto(Main, "rollback")
+
+mutation the interrupts keep their default action at a fresh prefix
+detects PartialBgenRemoved
+-     /\ proc = "running" /\ ~signal /\ signal' = TRUE
+-     /\ UNCHANGED <<inputs, group, lock, armed, removal, proc, exiting, disk, pc, i, moves, phase, early>>
++     /\ proc = "running" /\ ~signal /\ signal' = TRUE
++     /\ proc' = IF staged THEN proc ELSE "signal"
++     /\ UNCHANGED <<inputs, group, lock, armed, removal, exiting, disk, pc, i, moves, phase, early>>
+
+mutation a BGEN file is created in place without the lock, so it can appear after the cleanup
+detects PartialBgenRemoved
+-       [] ~staged /\ f \in Bgen -> lock = Free /\ armed
++       [] ~staged /\ f \in Bgen -> TRUE
+
+mutation a BGEN file is created in place after exit() removed the others
+detects PartialBgenRemoved
+-       [] ~staged /\ f \in Bgen -> lock = Free /\ armed
++       [] ~staged /\ f \in Bgen -> lock = Free
+
+mutation a BGEN file created in place is not recorded
+detects PartialBgenRemoved
+-                 /\ recorded' = IF staged THEN recorded ELSE recorded \cup ({f} \cap Bgen)
++                 /\ UNCHANGED recorded
+
+mutation completing the BGEN group leaves its files recorded
+detects CompleteBgenStays
+-     /\ recorded' = {}
++     /\ UNCHANGED recorded
+
+mutation the VCF of a fresh prefix is recorded too
+detects FreshVcfStays
+-                 /\ recorded' = IF staged THEN recorded ELSE recorded \cup ({f} \cap Bgen)
++                 /\ recorded' = IF staged THEN recorded ELSE recorded \cup {f}
