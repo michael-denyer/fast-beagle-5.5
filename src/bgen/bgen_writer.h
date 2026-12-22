@@ -13,9 +13,6 @@
 #ifndef BGEN_BGEN_WRITER_H
 #define BGEN_BGEN_WRITER_H
 
-#include <stddef.h>
-#include <stdint.h>
-
 #include "main/par.h"
 #include "main/run_outputs.h"
 #include "vcf/marker.h"
@@ -30,23 +27,6 @@
  *   every chromosome and allele count, alleles in VCF order (REF first),
  *   each value in units of 1/(2^N - 1). */
 typedef struct bgen_writer bgen_writer;
-
-/* The n values v[0, n), each below 2^bits, as BGEN v1.2 packs them: value k
- * in bits k*bits to (k+1)*bits - 1 counting from the low bit of out[0], and
- * zero bits after the last value. Writes (n*bits + 7)/8 bytes. */
-void bgen_pack_bits(const uint32_t *v, size_t n, int bits, uint8_t *out);
-
-/* Probabilities p[0, n) summing to 1 as integers summing to max: each
- * p * max rounded down, then one more to the largest remainders, lower
- * alleles first on ties (the BGEN v1.2 specification's suggested method).
- * Writes the values for alleles 0 to n-2; BGEN leaves the last implied. */
-void bgen_quantise(const float *p, int n, uint32_t max, uint32_t *out);
-
-/* In a VCF INFO field (semicolon-separated entries, as printed): the value
- * of entry key=value, or "." if there is none; and whether a flag entry
- * that is exactly key is present. Keys match whole entries only. */
-span bgen_info_value(span info, const char *key);
-bool bgen_info_flag(span info, const char *key);
 
 /* Working buffers for bgen_writer_encode; one per thread. */
 typedef struct bgen_scratch bgen_scratch;
