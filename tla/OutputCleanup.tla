@@ -2,15 +2,19 @@
 (* Who publishes the staged output files of src/main/run_outputs.c, and who
    removes them and a partial BGEN group, when the run can end at any point.
 
-   A rerun stages: it writes to a private directory and then publishes. A run
-   at a fresh prefix writes in place, and an early end removes only its BGEN
-   files, unless run_outputs_complete_bgen ran first.
+   A rerun stages: it writes to a private directory and then publishes. Any
+   other run writes in place: at a fresh prefix, or over a link, a pipe or a
+   file it cannot stage. An early end then removes only its BGEN files, each
+   one only once its old contents are gone, and none after
+   run_outputs_complete_bgen.
 
    cleanup.lock covers cleanup.armed, the BGEN entries of cleanup.work and
    every step that publishes or removes a file. Three parties take it:
    - main, in run_outputs_publish, for replace_all and remove_backups, in
-     create_bgen, to create a BGEN file in place and record it, and in
-     run_outputs_complete_bgen;
+     create_bgen, to create a BGEN file in place and record it, in
+     truncate_bgen, to empty one that existed and record it, and in
+     run_outputs_complete_bgen. truncate_bgen also runs on a file that
+     create_bgen made, which changes nothing and is not modelled;
    - exit() on any thread, in discard_work;
    - the interrupt thread, in await_interrupt. It takes SIGHUP, SIGINT or
      SIGTERM with sigwait, removes the files and keeps the lock until the
@@ -26,10 +30,10 @@
    first caller runs exit(1) and whose later callers pause; and
    sliding_window_close, which joins the reader threads after publication.
 
-   Init chooses whether the prefix is fresh, which outputs existed, whether
-   there is BGEN output and whether main writes an index. A fresh prefix
-   without BGEN output has nothing to remove, and run_outputs_stage returns
-   before it holds the interrupts. Every run lets main fail at any step before
+   Init chooses whether the run stages, which outputs existed, whether there is
+   BGEN output and whether main writes an index. A run in place without BGEN
+   output has nothing to remove, and run_outputs_stage returns before it holds
+   the interrupts. Every run lets main fail at any step before
    publication, any rename and any rollback step fail, each reader thread in
    Others call util_exit, and one signal arrive, all at any time.
 
@@ -41,12 +45,13 @@
    started to exit or took a signal. The signal and an error on another thread
    have none.
 
-   Not modelled: another process that uses the prefix; outputs written over an
-   existing link or device, or in a directory that refuses new entries; a
-   backup that remove_backups cannot unlink; an error after publication on
-   main; a second signal, which stays blocked until await_interrupt has removed
-   the files; and PID 1, on which the default action has no effect and
-   await_interrupt calls _exit. The .bgen and the .info are one output, since
+   Not modelled: another process that uses the prefix; a run that stages some
+   outputs and writes others in place; a VCF or an index that an in-place run
+   writes over; what the open of a pipe waits for; a backup that
+   remove_backups cannot unlink; an error after publication on main; a second
+   signal, which stays blocked until await_interrupt has removed the files; and
+   PID 1, on which the default action has no effect and await_interrupt calls
+   _exit. The .bgen and the .info are one output, since
    bgen_writer_open creates both. *)
 EXTENDS Naturals
 
@@ -67,7 +72,7 @@ Unlinks == <<2, 3, 4, 1>>
 Creates == <<3, 2, 1, 4>>
 
 VARIABLES
-    staged,     \* a rerun; otherwise the prefix is fresh
+    staged,     \* a rerun that stages; otherwise the run writes in place
     existed,    \* the outputs that existed before the run
     new,        \* the outputs this run writes
     lock,       \* cleanup.lock's holder, or Free
@@ -80,7 +85,7 @@ VARIABLES
     signal,     \* a signal has arrived, and stays blocked until await_interrupt takes it
     exiting,    \* util_exit's exiting flag, which await_interrupt sets too
     dir,        \* the private directory exists
-    oldLoc,     \* per output, the old file: "absent", "dest", "backup" or "gone"
+    oldLoc,     \* per output, the old file: "absent", "dest", "backup", "truncated" or "gone"
     newLoc,     \* per output, the new file: "none", "work", "dest" or "gone"
     pc,         \* per thread
     i,          \* main's loop index
@@ -102,7 +107,7 @@ Init ==
     /\ staged \in BOOLEAN
     /\ new \in {{2}, {1, 2}, {2, 3, 4}, {1, 2, 3, 4}}
     \* Only an old VCF or BGEN file makes run_outputs_stage stage the run.
-    /\ existed \in IF staged THEN {e \in SUBSET Files : e \ {1} # {} /\ e \cap Bgen \subseteq new} ELSE {{}}
+    /\ existed \in IF staged THEN {e \in SUBSET Files : e \ {1} # {} /\ e \cap Bgen \subseteq new} ELSE SUBSET Bgen
     /\ staged \/ Bgen \subseteq new
     /\ lock = Free /\ armed = FALSE /\ recorded = {} /\ complete = FALSE
     /\ u = 1 /\ pass = 0
@@ -165,8 +170,9 @@ Empty == \A f \in Files : oldLoc[f] # "backup" /\ newLoc[f] # "work"
 RemoveUnlink(t) ==
     /\ At(t, "unlink")
     /\ newLoc' = [newLoc EXCEPT ![Unlinks[u]] = IF @ = "work" \/ Unlinks[u] \in recorded THEN "gone" ELSE @]
+    /\ oldLoc' = [oldLoc EXCEPT ![Unlinks[u]] = IF @ = "dest" /\ Unlinks[u] \in recorded THEN "gone" ELSE @]
     /\ IF u = 4 THEN Goto(t, "rmdir") /\ UNCHANGED u ELSE u' = u + 1 /\ UNCHANGED pc
-    /\ UNCHANGED <<inputs, group, lock, armed, pass, process, dir, oldLoc, i, moves, phase, early>>
+    /\ UNCHANGED <<inputs, group, lock, armed, pass, process, dir, i, moves, phase, early>>
 
 RemoveRmdir(t) ==
     /\ At(t, "rmdir")
@@ -214,8 +220,11 @@ MayCreate(f) ==
       [] ~staged /\ f \in Bgen -> lock = Free /\ armed
       [] OTHER -> TRUE
 
+\* A BGEN file that existed and is written in place.
+OverOld(f) == ~staged /\ f \in existed
+
 MainCreate ==
-    /\ At(Main, "write")
+    /\ At(Main, "write") /\ ~OverOld(Creates[i])
     /\ LET f == Creates[i]
        IN  IF f \in new
            THEN /\ MayCreate(f)
@@ -224,6 +233,21 @@ MainCreate ==
            ELSE UNCHANGED <<newLoc, recorded>>
     /\ IF i = 4 THEN Goto(Main, "close") /\ UNCHANGED i ELSE i' = i + 1 /\ UNCHANGED pc
     /\ UNCHANGED <<inputs, lock, armed, complete, removal, process, dir, oldLoc, moves, phase, early>>
+
+\* open_fd on a file that existed, without the lock, since it can be a pipe.
+MainOpen ==
+    /\ At(Main, "write") /\ OverOld(Creates[i])
+    /\ Goto(Main, "opened")
+    /\ UNCHANGED <<inputs, group, lock, armed, removal, process, disk, i, moves, phase, early>>
+
+\* truncate_bgen. When it fails, only MainError is left.
+MainTruncate ==
+    /\ At(Main, "opened") /\ lock = Free /\ armed
+    /\ oldLoc' = [oldLoc EXCEPT ![Creates[i]] = "truncated"]
+    /\ newLoc' = [newLoc EXCEPT ![Creates[i]] = "dest"]
+    /\ recorded' = recorded \cup {Creates[i]}
+    /\ IF i = 4 THEN Goto(Main, "close") /\ UNCHANGED i ELSE i' = i + 1 /\ Goto(Main, "write")
+    /\ UNCHANGED <<inputs, lock, armed, complete, removal, process, dir, moves, phase, early>>
 
 \* run_outputs_complete_bgen.
 MainClose ==
@@ -235,16 +259,16 @@ MainClose ==
 
 \* run_outputs_publish finds the work file of every output that existed.
 MainCheck ==
-    /\ At(Main, "check") /\ \A f \in existed \cap new : newLoc[f] = "work"
+    /\ At(Main, "check") /\ (staged => \A f \in existed \cap new : newLoc[f] = "work")
     /\ Goto(Main, "publish")
     /\ UNCHANGED <<inputs, group, lock, armed, removal, process, disk, i, moves, phase, early>>
 
 MainError ==
-    /\ proc = "running" /\ pc[Main] \in {"start", "write", "close", "check"}
+    /\ proc = "running" /\ pc[Main] \in {"start", "write", "opened", "close", "check"}
     /\ UtilExit(Main)
     /\ UNCHANGED <<inputs, group, lock, armed, removal, proc, signal, disk, i, moves, phase>>
 
-\* run_outputs_publish returns at once at a fresh prefix.
+\* run_outputs_publish returns at once when nothing is staged.
 MainSkipPublish ==
     /\ At(Main, "publish") /\ ~staged
     /\ Goto(Main, "join")
@@ -329,7 +353,8 @@ MainJoin ==
     /\ UNCHANGED <<inputs, group, lock, armed, removal, process, disk, i, moves, early>>
 
 MainStep ==
-    \/ MainStage \/ MainStart \/ MainCreate \/ MainClose \/ MainCheck \/ MainError
+    \/ MainStage \/ MainStart \/ MainCreate \/ MainOpen \/ MainTruncate \/ MainClose
+    \/ MainCheck \/ MainError
     \/ MainSkipPublish \/ MainPublish \/ MainSave \/ MainInstall \/ MainIndex \/ MainRenameFails
     \/ MainDrop \/ MainRestore \/ MainFailed \/ MainJoin
 
@@ -360,9 +385,9 @@ TypeOK ==
     /\ recorded \subseteq Bgen
     /\ u \in 1..4 /\ pass \in 0..4 /\ i \in Files
     /\ proc \in {"running", "exit0", "exit1", "signal"}
-    /\ oldLoc \in [Files -> {"absent", "dest", "backup", "gone"}]
+    /\ oldLoc \in [Files -> {"absent", "dest", "backup", "truncated", "gone"}]
     /\ newLoc \in [Files -> {"none", "work", "dest", "gone"}]
-    /\ pc \in [Threads -> {"none", "stage", "start", "write", "close", "check", "publish", "stopped",
+    /\ pc \in [Threads -> {"none", "stage", "start", "write", "opened", "close", "check", "publish", "stopped",
                            "save", "install", "index", "drop", "rollback", "failed", "join",
                            "run", "joined", "paused", "discard", "end",
                            "wait", "raise", "unlink", "rmdir"}]
@@ -383,11 +408,14 @@ Exclusive ==
 \* reported before publication started stops it.
 EndBeforePublication == staged /\ Ended /\ (phase = "before" \/ early) => ~dir /\ OldInPlace
 
-\* docs/usage.md: at a fresh prefix, a run that ends before the BGEN files are
+\* docs/usage.md: a run that writes in place and ends before the BGEN files are
 \* complete removes them, complete ones stay, and a partial VCF stays.
 PartialBgenRemoved == ~staged /\ Ended /\ ~complete => \A f \in Bgen : newLoc[f] # "dest"
 CompleteBgenStays == ~staged /\ Ended /\ complete => \A f \in Bgen : newLoc[f] = "dest"
 FreshVcfStays == ~staged => newLoc[2] # "gone"
+
+\* docs/usage.md: it never removes a file that still has its old contents.
+OldBgenStays == ~staged => \A f \in existed : oldLoc[f] # "gone"
 
 \* docs/usage.md: a signal or an error on another thread waits for a
 \* publication that has started.
@@ -396,7 +424,7 @@ PublicationFinishes == Ended => phase # "publishing"
 SuccessPublishes ==
     Ended /\ phase = "done" => /\ ~dir
                                /\ \A f \in new : newLoc[f] = "dest"
-                               /\ \A f \in Files : oldLoc[f] \in {"absent", "gone"}
+                               /\ \A f \in Files : oldLoc[f] \in {"absent", IF staged THEN "gone" ELSE "truncated"}
 
 \* docs/usage.md: "If a rename fails it attempts to restore the old files."
 RollbackRestores == Ended /\ phase = "failed" /\ stuck = {} => ~dir /\ OldInPlace
@@ -421,6 +449,10 @@ RollbackStaysArmed == phase = "failed" /\ armed
 SignalAfterPublication == staged /\ proc = "signal" /\ phase = "done"
 InterruptRemovesBgen == proc = "signal" /\ newLoc[3] = "gone" /\ ~staged
 InterruptKeepsCompleteBgen == proc = "signal" /\ complete /\ ~staged
+InterruptKeepsOldBgen == proc = "signal" /\ pc[Main] = "opened" /\ oldLoc[3] = "dest"
+InterruptRemovesTruncatedBgen == proc = "signal" /\ oldLoc[3] = "truncated" /\ newLoc[3] = "gone"
+\* A removal already ran when main reaches truncate_bgen.
+TruncateRefused == pc[Main] = "opened" /\ lock = Free /\ ~armed
 \* The .sample waits for the interrupt thread, or exit() already removed the other two.
 SampleWaitsForInterrupt == ~staged /\ pc[Main] = "write" /\ i = 4 /\ lock = Intr
 SampleRefused == ~staged /\ pc[Main] = "write" /\ i = 4 /\ lock = Free /\ ~armed

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check output/input collisions and numeric output boundaries."""
 
+import fcntl
 import gzip
 import os
 import pwd
@@ -410,6 +411,78 @@ class OutputFailures(unittest.TestCase):
                         self.assertEqual(proc.returncode, -signal.SIGTERM, proc.stderr)
                         self.assertEqual(proc.stderr, "")
                         self.assertLessEqual({p.name for p in root.iterdir()}, {"result.log", "result.vcf.gz"})
+
+    def test_early_end_spares_bgen_with_old_contents(self):
+        if sys.platform != "darwin" or os.geteuid() == 0:
+            self.skipTest("needs a macOS interposer and an access control entry that applies to this user")
+        # The pause in ftruncate lets the interrupt end the run there, if nothing holds it off. If the
+        # lock does, the pause in fdopen, the next call, ends the run before anything is written.
+        end_around_ftruncate = (
+            "#define _DARWIN_C_SOURCE\n"  # names the same fdopen as run_outputs.c does
+            "#include <errno.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+            "#include <string.h>\n#include <sys/param.h>\n#include <unistd.h>\nstatic int interrupted;\n"
+            "static void interrupt(void) { interrupted = 1; kill(getpid(), SIGTERM); usleep(300000); }\n"
+            "static FILE *replacement_fdopen(int fd, const char *mode) {\n"
+            "    if (interrupted) usleep(300000);\n    return fdopen(fd, mode);\n}\n"
+            "static int replacement_ftruncate(int fd, off_t size) {\n"
+            '    char path[MAXPATHLEN], *suffix = NULL, *end = getenv("END");\n'
+            "    if (fcntl(fd, F_GETPATH, path) == 0) suffix = strrchr(path, '.');\n"
+            '    if (!suffix || strcmp(suffix, getenv("END_AT"))) return ftruncate(fd, size);\n'
+            '    if (!strcmp(end, "error")) { errno = EIO; return -1; }\n'
+            '    if (!strcmp(end, "before")) interrupt();\n    int rc = ftruncate(fd, size);\n'
+            '    if (!strcmp(end, "after")) interrupt();\n    return rc;\n}\n'
+        )
+        with tempfile.TemporaryDirectory() as build:
+            env = interposer(Path(build) / "ftruncate.dylib", end_around_ftruncate, "ftruncate", "fdopen")
+            deny = f"{pwd.getpwuid(os.getuid()).pw_name} deny add_subdirectory"
+            for old_file in ("symlink", "hardlink", "only name"):
+                for suffix in (".bgen", ".info", ".sample"):
+                    for end in ("before", "after", "error"):
+                        with (
+                            self.subTest(old_file=old_file, suffix=suffix, end=end),
+                            tempfile.TemporaryDirectory() as tmp,
+                        ):
+                            dest = Path(tmp) / f"result{suffix}"
+                            old = dest if old_file == "only name" else Path(tmp) / f"old{suffix}"
+                            old.write_text("old\n")
+                            if old_file == "only name":
+                                # The run cannot make its staging directory, so it writes over the file.
+                                subprocess.run(["chmod", "+a", deny, tmp], check=True)
+                            else:
+                                (os.symlink if old_file == "symlink" else os.link)(old, dest)
+                            # Held open, the old file can be read after its last name is gone.
+                            with old.open() as held:
+                                proc = run(
+                                    {"gt": ROOT / "data/ref.vcf.gz", "out": Path(tmp) / "result", "bgen": "phased"},
+                                    env={**env, "END_AT": suffix, "END": end},
+                                )
+                                found = (os.path.lexists(dest), held.read())
+                            self.assertEqual(proc.returncode, 1 if end == "error" else -signal.SIGTERM, proc.stderr)
+                            # The run empties the file unless ftruncate fails, and removes only an emptied one.
+                            self.assertEqual(found, (True, "old\n") if end == "error" else (False, ""))
+
+    def test_failed_truncation_keeps_linked_bgen(self):
+        if sys.platform != "linux":
+            self.skipTest("seals a Linux memory file against truncation")
+        for suffix in (".bgen", ".info", ".sample"):
+            # The run without a seal succeeds, so only the seal can fail the other one.
+            for sealed in (False, True):
+                with self.subTest(suffix=suffix, sealed=sealed), tempfile.TemporaryDirectory() as tmp:
+                    old = os.memfd_create("old", os.MFD_ALLOW_SEALING)
+                    try:
+                        os.write(old, b"old\n")
+                        if sealed:
+                            fcntl.fcntl(old, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK)
+                        dest = Path(tmp) / f"result{suffix}"
+                        dest.symlink_to(f"/proc/{os.getpid()}/fd/{old}")
+                        proc = run({"gt": ROOT / "data/ref.vcf.gz", "out": Path(tmp) / "result", "bgen": "phased"})
+                        self.assertEqual(proc.returncode, int(sealed), proc.stderr)
+                        self.assertTrue(dest.is_symlink(), "the link went although its file is whole")
+                        self.assertEqual(os.pread(old, 16, 0) == b"old\n", sealed)
+                        if sealed:
+                            self.assertIn(str(dest), proc.stderr)
+                    finally:
+                        os.close(old)
 
     def test_interrupt_while_opening_bgen_fifo_ends_run(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -72,7 +72,7 @@ detects TypeOK
 -     /\ i' = 4 /\ Goto(Main, "rollback")
 +     /\ i' = 5 /\ Goto(Main, "rollback")
 
-mutation the interrupts keep their default action at a fresh prefix
+mutation the interrupts keep their default action when nothing is staged
 detects PartialBgenRemoved
 -     /\ proc = "running" /\ ~signal /\ signal' = TRUE
 -     /\ UNCHANGED <<inputs, group, lock, armed, removal, proc, exiting, disk, pc, i, moves, phase, early>>
@@ -104,3 +104,17 @@ mutation the VCF of a fresh prefix is recorded too
 detects FreshVcfStays
 -                 /\ recorded' = IF staged THEN recorded ELSE recorded \cup ({f} \cap Bgen)
 +                 /\ recorded' = IF staged THEN recorded ELSE recorded \cup {f}
+
+mutation a BGEN file that existed is recorded when it is opened, before it is truncated
+detects OldBgenStays
+-     /\ Goto(Main, "opened")
+-     /\ UNCHANGED <<inputs, group, lock, armed, removal, process, disk, i, moves, phase, early>>
++     /\ lock = Free /\ armed
++     /\ Goto(Main, "opened")
++     /\ recorded' = recorded \cup {Creates[i]}
++     /\ UNCHANGED <<inputs, complete, lock, armed, removal, process, disk, i, moves, phase, early>>
+
+mutation a BGEN file that existed is truncated after exit() removed the others
+detects PartialBgenRemoved
+-     /\ At(Main, "opened") /\ lock = Free /\ armed
++     /\ At(Main, "opened") /\ lock = Free

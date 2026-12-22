@@ -43,6 +43,10 @@ static bool in_bgen_group(run_output_file file) {
     return file == RUN_OUTPUT_BGEN || file == RUN_OUTPUT_INFO || file == RUN_OUTPUT_SAMPLE;
 }
 
+static bool in_place_bgen(const run_outputs *out, run_output_file file) {
+    return in_bgen_group(file) && !out->files[file].work;
+}
+
 static bool enabled(const par *p, run_output_file file) {
     if (file == RUN_OUTPUT_TBI) return p->tbi;
     if (in_bgen_group(file)) return p->bgen != BGEN_NONE;
@@ -390,15 +394,6 @@ static int create_bgen(const char *path, run_output_file file) {
     return fd;
 }
 
-/* Returns false once the cleanup has run. */
-static bool record_bgen(const char *path, run_output_file file) {
-    pthread_mutex_lock(&cleanup.lock);
-    bool armed = cleanup.armed;
-    if (armed) cleanup.work[file] = path;
-    pthread_mutex_unlock(&cleanup.lock);
-    return armed;
-}
-
 void run_outputs_complete_bgen(const run_outputs *out) {
     pthread_mutex_lock(&cleanup.lock);
     for (run_output_file file = 0; file < RUN_OUTPUT_COUNT; ++file)
@@ -411,9 +406,9 @@ void run_outputs_complete_bgen(const run_outputs *out) {
  * has no fixed output slot and must be checked against every destination. */
 static int open_fd(const run_outputs *out, const char *path, run_output_file self, const char **conflict, struct stat *st) {
     *conflict = NULL;
-    bool removable = in_bgen_group(self) && !out->files[self].work;
-    int fd = removable ? create_bgen(path, self) : -1;
-    if (!removable || (fd < 0 && errno == EEXIST)) fd = open(path, O_WRONLY | O_CREAT, 0666);
+    bool in_place = in_place_bgen(out, self);
+    int fd = in_place ? create_bgen(path, self) : -1;
+    if (!in_place || (fd < 0 && errno == EEXIST)) fd = open(path, O_WRONLY | O_CREAT, 0666);
     if (fd < 0) return -1;
     if (fstat(fd, st) != 0) goto fail;
     for (size_t j = 0; j < sizeof out->inputs / sizeof *out->inputs; ++j) {
@@ -431,7 +426,6 @@ static int open_fd(const run_outputs *out, const char *path, run_output_file sel
             }
         }
     }
-    if (removable && !record_bgen(path, self)) goto fail;
     return fd;
 
 fail:
@@ -439,12 +433,19 @@ fail:
     return -1;
 }
 
-static int truncate_output(int fd, const struct stat *st) {
-    if (fd >= 0 && S_ISREG(st->st_mode) && ftruncate(fd, 0) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
+static bool truncate_output(int fd, const struct stat *st) {
+    return !S_ISREG(st->st_mode) || ftruncate(fd, 0) == 0;
+}
+
+/* Empties a BGEN file and records it for removal in one step under the lock, so
+ * that the cleanup never removes one that still has its old contents. Returns
+ * false if that failed or the cleanup has run. */
+static bool truncate_bgen(int fd, const struct stat *st, const char *path, run_output_file file) {
+    pthread_mutex_lock(&cleanup.lock);
+    bool truncated = cleanup.armed && truncate_output(fd, st);
+    if (truncated) cleanup.work[file] = path;
+    pthread_mutex_unlock(&cleanup.lock);
+    return truncated;
 }
 
 int run_outputs_open_vcf(const run_outputs *out) {
@@ -460,15 +461,16 @@ int run_outputs_open_vcf(const run_outputs *out) {
         close(fd);
         util_exit("Error removing %s", index);
     }
-    if (truncate_output(fd, &st) < 0) util_exit("Error opening %s", path);
+    if (!truncate_output(fd, &st)) util_exit("Error opening %s", path);
     return fd;
 }
 
 static FILE *open_stream(const run_outputs *out, const char *path, run_output_file self, const char **conflict) {
     struct stat st;
     int fd = open_fd(out, path, self, conflict, &st);
-    if (truncate_output(fd, &st) < 0) return NULL;
-    FILE *fp = fdopen(fd, "wb");
+    if (fd < 0) return NULL;
+    bool truncated = in_place_bgen(out, self) ? truncate_bgen(fd, &st, path, self) : truncate_output(fd, &st);
+    FILE *fp = truncated ? fdopen(fd, "wb") : NULL;
     if (fp == NULL) close(fd);
     return fp;
 }
