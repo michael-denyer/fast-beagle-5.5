@@ -22,10 +22,6 @@
 #include "jcompat/jrandom.h"
 #include "phase/pbwt_ibs_data.h"
 
-static int min_int(int a, int b) {
-    return a < b ? a : b;
-}
-
 typedef struct {
     int left, right;   /* distances to the first strictly worse edges */
 } edge_jumps;

@@ -34,14 +34,6 @@ typedef struct {
     int *scratch;       /* sorted prefix positions of one carrier list */
 } search;
 
-static int min_int(int a, int b) {
-    return a < b ? a : b;
-}
-
-static int max_int(int a, int b) {
-    return a > b ? a : b;
-}
-
 /* setIToPrevNextI: for each haplotype position in the PBWT, the nearest
  * position above and below whose haplotype carries a rare allele it carries,
  * at a marker from this stage-1 step up to the next. */
