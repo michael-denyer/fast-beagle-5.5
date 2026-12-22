@@ -4,7 +4,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "bgen/bgen_files.h"
 #include "blbutil/utilities.h"
 #include "main/run_outputs.h"
 
@@ -19,8 +18,13 @@ static void fail(void *arg) {
     util_exit("caught reader error");
 }
 
+static FILE *open_member(run_output_file file) {
+    const char *conflict;
+    return run_outputs_open_stream(outputs, file, &conflict);
+}
+
 static void write_member(run_output_file file, const char *text) {
-    FILE *stream = bgen_files_open(outputs, file);
+    FILE *stream = open_member(file);
     if (stream == NULL) util_exit("fixture open failed");
     if (fputs(text, stream) == EOF || fclose(stream) != 0) util_exit("fixture write failed");
 }
@@ -31,10 +35,9 @@ static void *late_open(void *arg) {
     while (!resume) pthread_cond_wait(&changed, &mutex);
     pthread_mutex_unlock(&mutex);
     /* A completion notification during abort must not enable a new open. */
-    bgen_files_complete();
-    FILE *stream = bgen_files_open(outputs, RUN_OUTPUT_SAMPLE);
-    reopened = stream != NULL;
-    if (stream != NULL) fclose(stream);
+    run_outputs_complete_bgen(outputs);
+    /* The cleanup removed the .info, and the .sample is still there. */
+    reopened = open_member(RUN_OUTPUT_INFO) != NULL || open_member(RUN_OUTPUT_SAMPLE) != NULL;
     return NULL;
 }
 
@@ -60,18 +63,14 @@ int main(int argc, char **argv) {
     bool rollback = strcmp(mode, "rollback") == 0;
     par p = {.out = argv[2], .bgen = BGEN_PHASED, .tbi = rollback};
     outputs = run_outputs_new(&p);
+    run_outputs_stage(outputs, &p);
     if (rollback) {
-        run_outputs_stage(outputs, &p);
-        const char *conflict;
-        FILE *vcf = run_outputs_open_stream(outputs, RUN_OUTPUT_VCF, &conflict);
-        if (!vcf || fputs("replacement\n", vcf) == EOF || fclose(vcf) != 0) return 2;
-        FILE *index = run_outputs_open_stream(outputs, RUN_OUTPUT_TBI, &conflict);
-        if (!index || fputs("new index\n", index) == EOF || fclose(index) != 0) return 2;
+        write_member(RUN_OUTPUT_VCF, "replacement\n");
+        write_member(RUN_OUTPUT_TBI, "new index\n");
     }
-    bgen_files_register_cleanup();
     if (aborting && pthread_create(&late_thread, NULL, late_open, NULL) != 0) return 2;
 
-    FILE *stream = bgen_files_open(outputs, RUN_OUTPUT_BGEN);
+    FILE *stream = open_member(RUN_OUTPUT_BGEN);
     if (stream == NULL) return 2;
     if (strcmp(mode, "caught") == 0) {
         char *error = util_try(fail, NULL);
@@ -83,7 +82,7 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "partial") == 0 || aborting) util_exit("fixture failure");
 
     write_member(RUN_OUTPUT_SAMPLE, "sample\n");
-    bgen_files_complete();
+    run_outputs_complete_bgen(outputs);
     if (rollback) {
         /* Lose the new sample before publication. Earlier replacements must
          * be undone, including restoring the index after the old VCF. */

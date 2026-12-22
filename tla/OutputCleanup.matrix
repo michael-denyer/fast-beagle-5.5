@@ -2,7 +2,7 @@
 # the outputs and every failure can happen in every run, so the runs differ
 # only in the number of reader threads.
 spec OutputCleanup.tla
-check INVARIANTS TypeOK Exclusive EndBeforePublication PublicationFinishes SuccessPublishes RollbackRestores FailedRestorationKeeps
+check INVARIANTS TypeOK Exclusive EndBeforePublication PublicationFinishes SuccessPublishes RollbackRestores FailedRestorationKeeps PartialBgenRemoved CompleteBgenStays FreshVcfStays
 check PROPERTIES Terminates
 # Each reach check names a state the properties depend on.
 reach SignalBeforeThread | readers=1
@@ -14,7 +14,12 @@ reach PublishFindsRemoved | readers=1
 reach RollbackKeepsBackup | readers=1
 reach RollbackStaysArmed | readers=1
 reach SignalAfterPublication | readers=1
+reach InterruptRemovesBgen | readers=1
+reach InterruptKeepsCompleteBgen | readers=1
+reach SampleWaitsForInterrupt | readers=1
+reach SampleRefused | readers=1
 reach ExitBeforeSignal | readers=1
 reach CleanExit | readers=1
+reach FreshCleanExit | readers=1
 run readers=1 | Others={r1}
 run readers=2 | Others={r1,r2}

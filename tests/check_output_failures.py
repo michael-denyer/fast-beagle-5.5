@@ -347,6 +347,91 @@ class OutputFailures(unittest.TestCase):
             self.assertFalse(list(root.glob("result.tmp.*")))
             self.assertEqual({p: p.read_bytes() for p in previous}, previous)
 
+    def test_interrupted_fresh_run_removes_partial_bgen(self):
+        for mode in ("phased", "plink2"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fifo = root / "target.vcf"
+                os.mkfifo(fifo)
+                proc = subprocess.Popen(
+                    [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={root / 'result'}", f"bgen={mode}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    with open(fifo, "w") as feed:
+                        # Whole 40 cM windows reach the BGEN files. The last partial read then stalls.
+                        header = "".join(VCF.splitlines(keepends=True)[:2])
+                        record = "1\t{}\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|0\t0|0\n"
+                        feed.write(header + "".join(record.format(100 + 100000 * j) for j in range(5000)))
+                        feed.flush()
+                        deadline = time.monotonic() + 20
+                        partial = [root / "result.bgen", root / "result.info"]
+                        while not all(p.exists() and p.stat().st_size > 0 for p in partial):
+                            self.assertIsNone(proc.poll(), "exited before writing the BGEN files")
+                            self.assertLess(time.monotonic(), deadline, "the BGEN files never filled")
+                            time.sleep(0.05)
+                        proc.send_signal(signal.SIGTERM)
+                        self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+                        self.assertEqual(proc.stderr.read(), "")
+                finally:
+                    proc.kill()
+                    proc.wait()
+                    proc.stderr.close()
+                self.assertEqual({p.name for p in root.iterdir()}, {"target.vcf", "result.log", "result.vcf.gz"})
+
+    def test_interrupt_while_creating_bgen_removes_it(self):
+        if sys.platform != "darwin":
+            self.skipTest("interrupts the run around open with a macOS interposer")
+        # The pause on either side of the creation lets the interrupt end the run there, if nothing holds it off.
+        interrupt_around_open = (
+            "#include <fcntl.h>\n#include <signal.h>\n#include <stdarg.h>\n#include <stdlib.h>\n#include <string.h>\n"
+            "#include <unistd.h>\n"
+            "static void interrupt_at(const char *path, const char *side) {\n"
+            '    if (!strstr(path, getenv("INTERRUPT_AT")) || strcmp(side, getenv("INTERRUPT_SIDE"))) return;\n'
+            "    kill(getpid(), SIGTERM);\n    usleep(300000);\n}\n"
+            "static int replacement_open(const char *path, int flags, ...) {\n"
+            "    va_list ap;\n    va_start(ap, flags);\n"
+            "    int mode = flags & O_CREAT ? va_arg(ap, int) : 0;\n    va_end(ap);\n"
+            '    interrupt_at(path, "before");\n    int fd = open(path, flags, mode);\n'
+            '    interrupt_at(path, "after");\n    return fd;\n}\n'
+        )
+        with tempfile.TemporaryDirectory() as build:
+            env = interposer(Path(build) / "open.dylib", interrupt_around_open, "open")
+            for suffix in (".bgen", ".info", ".sample"):
+                for side in ("before", "after"):
+                    with self.subTest(suffix=suffix, side=side), tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        proc = run(
+                            {"gt": ROOT / "data/ref.vcf.gz", "out": root / "result", "bgen": "phased"},
+                            env={**env, "INTERRUPT_AT": "/result" + suffix, "INTERRUPT_SIDE": side},
+                        )
+                        self.assertEqual(proc.returncode, -signal.SIGTERM, proc.stderr)
+                        self.assertEqual(proc.stderr, "")
+                        self.assertLessEqual({p.name for p in root.iterdir()}, {"result.log", "result.vcf.gz"})
+
+    def test_interrupt_while_opening_bgen_fifo_ends_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Nothing reads this FIFO, so main blocks where it opens the BGEN file.
+            os.mkfifo(root / "result.bgen")
+            proc = subprocess.Popen(
+                [str(BEAGLE), "nthreads=2", f"gt={ROOT / 'data/ref.vcf.gz'}", f"out={root / 'result'}", "bgen=phased"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                time.sleep(1)
+                self.assertIsNone(proc.poll(), "the run did not wait for a reader")
+                proc.send_signal(signal.SIGTERM)
+                self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+            finally:
+                proc.kill()
+                proc.wait()
+            self.assertFalse((root / "result.info").exists())
+            self.assertFalse((root / "result.vcf.gz").exists())
+
     def test_second_interrupt_waits_for_cleanup(self):
         if sys.platform != "darwin":
             self.skipTest("slows unlink with a macOS interposer")

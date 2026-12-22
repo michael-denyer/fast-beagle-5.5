@@ -4,19 +4,16 @@
 (* (from window_writer_begin_window), bgen_writer_put, bgen_writer_close   *)
 (* and write_sample_file in src/bgen/bgen_writer.c, in the order           *)
 (* window_writer_close (src/main/window_writer.c) runs them: the VCF is    *)
-(* closed, the .tbi written, then the BGEN members closed. The members are *)
-(* created, completed and cleaned up by the actions of                     *)
-(* tla/BgenCleanup.tla, which this spec instantiates rather than restates. *)
+(* closed, the .tbi written, then the BGEN members closed.                 *)
+(* tla/OutputCleanup.tla models the removal of a partial group.            *)
 (* Init chooses the mode, each record's chromosome and kind, where windows *)
 (* start, and which windows begin with an overlap record from the          *)
 (* chromosome before (the comment at take_window in                        *)
 (* src/vcf/sliding_window.c), whose chromosome window_writer_begin_window  *)
 (* then checks. Chromosomes are 1..NChroms in file order; Autosomes are    *)
 (* those plink2 accepts. A util_exit can come at any step (Fail); the      *)
-(* checks and the zero-variant test exit by themselves. As in              *)
-(* tla/BgenCleanup.tla, the main thread can keep going while exit() runs   *)
-(* on another thread.                                                      *)
-(* Source read at f87f6af.                                                 *)
+(* checks and the zero-variant test exit by themselves. The main thread    *)
+(* can keep going while exit() runs on another thread.                     *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
@@ -40,20 +37,22 @@ VARIABLES
     written,   \* records whose bytes reached the .bgen
     hdrCount,  \* the variant count in the .bgen header; -1 until close writes it
     closedOK,  \* members fclose closed without error
-    proc, created, completed, cleaned, removed
+    proc,      \* "running", "exiting" (inside exit()), "exit1" or "exit0"
+    created,   \* members run_outputs_open_stream created
+    completed  \* run_outputs_complete_bgen ran
 
 writer == <<Mode, Chrom, Kind, WinStart, Lag, pc, i, cur, checked, nVar, written, hdrCount, closedOK>>
-cleanup == <<proc, created, completed, cleaned, removed>>
-vars == <<writer, cleanup>>
-
-C == INSTANCE BgenCleanup
+run == <<proc, created, completed>>
+vars == <<writer, run>>
 
 Kinds == {"write", "filtered", "multiallelic"}
 
 Sorted(f) == \A r \in 1..N - 1 : f[r] <= f[r + 1]
 
 TypeOK ==
-    /\ C!TypeOK
+    /\ proc \in {"running", "exiting", "exit1", "exit0"}
+    /\ created \subseteq Members
+    /\ completed \in BOOLEAN
     /\ Mode \in {"plink2", "phased"}
     /\ pc \in {"open", "info", "begin", "put", "vcf", "tbi", "zero", "bgen", "infoclose",
                "sample", "sampleclose", "complete", "done"}
@@ -79,21 +78,25 @@ Init ==
     /\ written = {}
     /\ hdrCount = -1
     /\ closedOK = {}
-    /\ C!Init
+    /\ proc = "running"
+    /\ created = {}
+    /\ completed = FALSE
 
 (* The process has not finished exit(). *)
-Running == C!Live
+Running == proc \in {"running", "exiting"}
 
 (* A util_exit from the step the main thread is on. *)
-Halt == C!Exit /\ UNCHANGED writer
+Halt == proc = "running" /\ proc' = "exiting" /\ UNCHANGED <<writer, created, completed>>
 
 (* pc moves on; nothing else changes. *)
 Goto(p) == pc' = p /\ UNCHANGED <<Mode, Chrom, Kind, WinStart, Lag, i, cur, checked, nVar, written, hdrCount, closedOK>>
 
-(* bgen_writer_open creates the .bgen, then the .info. *)
-OpenBgen == Running /\ pc = "open" /\ C!Open("bgen") /\ Goto("info")
+Open(m) == created' = created \cup {m} /\ UNCHANGED <<proc, completed>>
 
-OpenInfo == Running /\ pc = "info" /\ C!Open("info") /\ Goto(IF N = 0 THEN "vcf" ELSE "begin")
+(* bgen_writer_open creates the .bgen, then the .info. *)
+OpenBgen == Running /\ pc = "open" /\ Open("bgen") /\ Goto("info")
+
+OpenInfo == Running /\ pc = "info" /\ Open("info") /\ Goto(IF N = 0 THEN "vcf" ELSE "begin")
 
 (* window_writer_begin_window: bgen_writer_check_chrom on the chromosome of
    the window's first target record. *)
@@ -105,7 +108,7 @@ Begin ==
            ELSE /\ checked' = IF Mode = "plink2" THEN checked \cup {c} ELSE checked
                 /\ pc' = "put"
                 /\ UNCHANGED <<Mode, Chrom, Kind, WinStart, Lag, i, cur, nVar, written, hdrCount, closedOK>>
-                /\ UNCHANGED cleanup
+                /\ UNCHANGED run
 
 (* bgen_writer_put for record i: the chromosome check on a change of
    chromosome, for every kind, then the write. *)
@@ -122,12 +125,12 @@ Put ==
                 /\ i' = i + 1
                 /\ pc' = IF i = N THEN "vcf" ELSE IF i + 1 \in WinStart THEN "begin" ELSE "put"
                 /\ UNCHANGED <<Mode, Chrom, Kind, WinStart, Lag, hdrCount, closedOK>>
-                /\ UNCHANGED cleanup
+                /\ UNCHANGED run
 
 (* window_writer_close: bgzf_close of the VCF, then vcf_index_write. *)
-CloseVcf == Running /\ pc = "vcf" /\ Goto("tbi") /\ UNCHANGED cleanup
+CloseVcf == Running /\ pc = "vcf" /\ Goto("tbi") /\ UNCHANGED run
 
-WriteTbi == Running /\ pc = "tbi" /\ Goto("zero") /\ UNCHANGED cleanup
+WriteTbi == Running /\ pc = "tbi" /\ Goto("zero") /\ UNCHANGED run
 
 (* bgen_writer_close: the zero-variant exit, then the variant count into the
    header. *)
@@ -138,28 +141,31 @@ Zero ==
        ELSE /\ hdrCount' = nVar
             /\ pc' = "bgen"
             /\ UNCHANGED <<Mode, Chrom, Kind, WinStart, Lag, i, cur, checked, nVar, written, closedOK>>
-            /\ UNCHANGED cleanup
+            /\ UNCHANGED run
 
 (* fclose of a member; a failing fclose is a Fail step. *)
 Close(m, p) ==
     /\ closedOK' = closedOK \cup {m}
     /\ pc' = p
     /\ UNCHANGED <<Mode, Chrom, Kind, WinStart, Lag, i, cur, checked, nVar, written, hdrCount>>
-    /\ UNCHANGED cleanup
+    /\ UNCHANGED run
 
 CloseBgen == Running /\ pc = "bgen" /\ Close("bgen", "infoclose")
 
 CloseInfo == Running /\ pc = "infoclose" /\ Close("info", "sample")
 
 (* write_sample_file creates the .sample only now. *)
-OpenSample == Running /\ pc = "sample" /\ C!Open("sample") /\ Goto("sampleclose")
+OpenSample == Running /\ pc = "sample" /\ Open("sample") /\ Goto("sampleclose")
 
 CloseSample == Running /\ pc = "sampleclose" /\ Close("sample", "complete")
 
-Complete == Running /\ pc = "complete" /\ C!Complete /\ Goto("done")
+Complete == Running /\ pc = "complete" /\ completed' = TRUE /\ UNCHANGED <<proc, created>> /\ Goto("done")
 
 (* main returns 0. *)
-Return == pc = "done" /\ C!Return /\ UNCHANGED writer
+Return == pc = "done" /\ proc = "running" /\ proc' = "exit0" /\ UNCHANGED <<writer, created, completed>>
+
+(* exit() ends the process with status 1. *)
+End == proc = "exiting" /\ proc' = "exit1" /\ UNCHANGED <<writer, created, completed>>
 
 (* Any other util_exit: a failed write, open or fclose, an error on another
    thread, or one after window_writer_close returns (run_stats_close). *)
@@ -168,11 +174,9 @@ Fail == Running /\ Halt
 Steps == OpenBgen \/ OpenInfo \/ Begin \/ Put \/ CloseVcf \/ WriteTbi \/ Zero \/ CloseBgen
          \/ CloseInfo \/ OpenSample \/ CloseSample \/ Complete \/ Return
 
-Next == Steps \/ Fail \/ (C!Cleanup /\ UNCHANGED writer) \/ (C!End /\ UNCHANGED writer)
-        \/ (C!Ended /\ UNCHANGED writer)
+Next == Steps \/ Fail \/ End \/ (~Running /\ UNCHANGED vars)
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(Steps) /\ WF_vars(C!Cleanup /\ UNCHANGED writer)
-        /\ WF_vars(C!End /\ UNCHANGED writer)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Steps) /\ WF_vars(End)
 
 -----------------------------------------------------------------------------
 (* plink2 imports autosomes only, so no other chromosome reaches the .bgen. *)
@@ -185,7 +189,7 @@ CheckedBeforeWrite == Mode = "plink2" => \A r \in written : Chrom[r] \in checked
 (* The header's variant count is the number of records in the file. *)
 HeaderCountsWritten == hdrCount >= 0 => hdrCount = Cardinality(written)
 
-(* bgen_files_complete runs only after the .bgen, .info and .sample members
+(* run_outputs_complete_bgen runs only after the .bgen, .info and .sample members
    were all closed without error. *)
 CompleteAfterClose == completed => closedOK = Members
 
@@ -194,7 +198,7 @@ Plink2EmptyExits == Mode = "plink2" /\ written = {} => ~completed
 
 (* A run that exits 0 leaves all three members, closed and counted. *)
 SuccessKeepsAll ==
-    proc = "exit0" => created \ removed = Members /\ closedOK = Members /\ hdrCount = Cardinality(written)
+    proc = "exit0" => created = Members /\ closedOK = Members /\ hdrCount = Cardinality(written)
 
 (* The run ends, with status 0 or 1. *)
 Terminates == <>(proc \in {"exit0", "exit1"})
