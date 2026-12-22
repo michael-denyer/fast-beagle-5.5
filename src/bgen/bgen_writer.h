@@ -68,7 +68,8 @@ void bgen_scratch_free(bgen_scratch *sc);
 bgen_rec *bgen_rec_begin(const bgen_writer *bw, bgen_rec *rec, const marker *mk);
 /* Capture an exact genotype, including the imputed homozygous-reference
  * shortcut. PLINK2 uses the printed DS when present (borrowed through encode).
- * The second allele is unused for a haploid sample. */
+ * Phased BGEN gives each haplotype's allele probability 1. The second allele
+ * is unused for a haploid sample. */
 void bgen_rec_set_gt(bgen_rec *rec, int s, int a1, int a2, const char *ds);
 /* Capture a probability-derived call. PLINK2 uses the VCF genotype and DS.
  * Phased BGEN quantises the scaled probabilities now, before buffer reuse.

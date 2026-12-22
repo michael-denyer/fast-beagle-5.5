@@ -1,6 +1,7 @@
 /* Exercise the same record construction interface as both output producers,
  * then the phased driver over enough markers to wrap its ring of records and
  * leave a partial last task. Marker positions increase in output order. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,8 @@ static int build_five(const void *ctx, int item, out_rec *recs) {
                     a1[0] = 3; a1[1] = 1;
                 } else if (m == 2 && j < 2) {
                     a1[0] = 0; a1[j == 0 ? 2 : 1] = 1;
+                } else if (m == 3) {
+                    a1[1] = a2[1] = NAN;  /* mono has one allele: a read of a second exits */
                 }
                 window_writer_rec_probs(r, a1, a2);
                 /* Both outputs must already own what they need. */
