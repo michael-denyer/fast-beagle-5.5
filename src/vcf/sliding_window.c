@@ -11,6 +11,7 @@
  */
 #include "vcf/sliding_window.h"
 
+#include <assert.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -76,6 +77,10 @@ static sample_file_it ref_file_it_open(const char *path, const str_set *exclude_
             : ref_it_open(path, exclude_samples, exclude_markers, n_threads);
 }
 
+/* What the reader has for the next sliding_window_next call. AHEAD_END and
+ * AHEAD_FAILED are final. */
+typedef enum { AHEAD_EMPTY, AHEAD_WINDOW, AHEAD_END, AHEAD_FAILED } ahead_state;
+
 struct sliding_window {
     str_set *exclude_samples, *exclude_markers;
     sample_file_it targ_it;  /* gt_rec records */
@@ -92,16 +97,15 @@ struct sliding_window {
     int window_index;
     int64_t n_read;          /* records taken from both iterators */
     int64_t cum_targ_markers, cum_markers;
-    bool done;               /* the reader has read the last window */
     /* The reader thread reads each window while the caller holds the one
      * before, as Java's reader thread does. */
     pthread_t reader;
     pthread_mutex_t mutex;
     pthread_cond_t changed;
-    bool ready;              /* ahead, or error, awaits sliding_window_next */
+    ahead_state state;
     bool stop;
-    window *ahead;           /* the next window, or NULL after the last */
-    char *error;             /* the reader's util_exit message */
+    window *ahead;           /* the next window in AHEAD_WINDOW, else NULL */
+    char *error;             /* the reader's util_exit message in AHEAD_FAILED */
 };
 
 static void *read_ahead(void *arg);
@@ -299,7 +303,6 @@ static window *next_targ_window(sliding_window *sw) {
     marker_indices_init_targ(&w->indices, overlap_end, ov_start, recs.n);
     if (trace_on()) trace_window(w, end_cm, end_pos);
     for (int j = ov_start; j < recs.n; ++j) targ_add(&sw->targ_overlap, gt_rec_retain(recs.v[j]));
-    sw->done = last;
     return w;
 }
 
@@ -316,6 +319,7 @@ static _Noreturn void empty_window_error(int chrom, int32_t end_pos, const ref_l
 
 /* RefTargSlidingWindow.Reader: one window of matched target and reference records. */
 static window *next_ref_window(sliding_window *sw) {
+    assert(sw->next_ref != NULL);  /* read_windows stops after the window that reads the last record */
     int chrom = sw->next_targ->marker.chrom_index;
     /* advanceRefItToChrom */
     while (sw->next_ref != NULL && sw->next_ref->marker.chrom_index != chrom && ref_has_next(sw)) {
@@ -382,7 +386,6 @@ static window *next_ref_window(sliding_window *sw) {
     for (int j = targ_ov_start; j < targ.n; ++j) targ_add(&sw->targ_overlap, gt_rec_retain(targ.v[j]));
     for (int j = ov_start; j < ref.n; ++j) ref_add(&sw->ref_overlap, ref_gt_rec_retain(ref.v[j]), ref.in_targ[j]);
     free(ref.in_targ);
-    sw->done = last;
     return w;
 }
 
@@ -391,9 +394,9 @@ static window *next_ref_window(sliding_window *sw) {
 static bool hand_over(sliding_window *sw, window *w) {
     pthread_mutex_lock(&sw->mutex);
     sw->ahead = w;
-    sw->ready = true;
+    sw->state = w != NULL ? AHEAD_WINDOW : AHEAD_END;
     pthread_cond_broadcast(&sw->changed);
-    while (sw->ready && !sw->stop) pthread_cond_wait(&sw->changed, &sw->mutex);
+    while (sw->state != AHEAD_EMPTY && !sw->stop) pthread_cond_wait(&sw->changed, &sw->mutex);
     bool stop = sw->stop;
     pthread_mutex_unlock(&sw->mutex);
     return !stop;
@@ -408,11 +411,12 @@ static void read_windows(void *arg) {
         sw->next_ref = ref_next(sw);
         if (sw->next_targ == NULL || sw->next_ref == NULL) util_exit("no genotype data");
     }
-    for (;;) {
-        window *w = NULL;
-        if (!sw->done) w = sw->ref_it.ops == NULL ? next_targ_window(sw) : next_ref_window(sw);
-        if (!hand_over(sw, w) || w == NULL) return;
+    for (bool last = false; !last;) {
+        window *w = sw->ref_it.ops == NULL ? next_targ_window(sw) : next_ref_window(sw);
+        last = w->last_window;  /* read before the caller can free w */
+        if (!hand_over(sw, w)) return;
     }
+    hand_over(sw, NULL);
 }
 
 /* The reader thread reads window k+1 only once the caller has taken window k,
@@ -426,7 +430,7 @@ static void *read_ahead(void *arg) {
     if (error != NULL) {
         pthread_mutex_lock(&sw->mutex);
         sw->error = error;
-        sw->ready = true;
+        sw->state = AHEAD_FAILED;
         pthread_cond_broadcast(&sw->changed);
         pthread_mutex_unlock(&sw->mutex);
     }
@@ -435,17 +439,18 @@ static void *read_ahead(void *arg) {
 
 window *sliding_window_next(sliding_window *sw) {
     pthread_mutex_lock(&sw->mutex);
-    while (!sw->ready) pthread_cond_wait(&sw->changed, &sw->mutex);
+    while (sw->state == AHEAD_EMPTY) pthread_cond_wait(&sw->changed, &sw->mutex);
+    ahead_state state = sw->state;
     char *error = sw->error;
     window *w = sw->ahead;
-    if (error == NULL && w != NULL) {
+    if (state == AHEAD_WINDOW) {
         sw->ahead = NULL;
-        sw->ready = false;
+        sw->state = AHEAD_EMPTY;
         pthread_cond_broadcast(&sw->changed);
     }
     pthread_mutex_unlock(&sw->mutex);
-    if (error != NULL) util_exit("%s", error);
-    if (w == NULL) return NULL;
+    if (state == AHEAD_FAILED) util_exit("%s", error);
+    if (state == AHEAD_END) return NULL;
     sw->cum_targ_markers += w->indices.n_targ_markers - w->indices.targ_overlap_end;
     sw->cum_markers += w->indices.n_markers - w->indices.overlap_end;
     return w;
