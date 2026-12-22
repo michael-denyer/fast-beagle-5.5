@@ -103,7 +103,7 @@ $(UNIT_CHECKS): check-%: build/%
 # that request goes to a file. In refusals_test, util_exit leaves memory
 # allocated by design.
 check-blbutil/oom_test: UNIT_ENV = ASAN_OPTIONS=allocator_may_return_null=1:log_path=build/blbutil/oom_test.asan TSAN_OPTIONS=allocator_may_return_null=1
-check-security/refusals_test: UNIT_ENV = ASAN_OPTIONS=detect_leaks=0
+check-bref/refusals_test: UNIT_ENV = ASAN_OPTIONS=detect_leaks=0
 
 # vcf_index_test writes its synthetic VCFs to the directory it is given.
 check-output/vcf_index_test: UNIT_ARGS = build/output/vcf-index
