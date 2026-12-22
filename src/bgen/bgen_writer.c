@@ -77,7 +77,8 @@ struct bgen_rec {
     bgen_call *calls;  /* bgen=plink2: per sample; NULL for bgen=phased */
     /* bgen=phased: for each sample's two haplotypes, the probabilities of
      * alleles 0 to n_alleles - 2 from bgen_quantise, an exact call's as 0 or
-     * max; NULL for bgen=plink2 */
+     * max; a haploid sample's second haplotype may be unset. NULL for
+     * bgen=plink2 */
     uint32_t *hap_q;
     int n_alleles;     /* bgen=phased: the BGEN record's allele count */
     uint32_t max;      /* the value of probability 1 in hap_q */
