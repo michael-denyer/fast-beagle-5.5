@@ -1,684 +1,392 @@
 ---------------------------- MODULE OutputCleanup ----------------------------
-(* The cleanup of staged outputs across threads, signal handlers and exit().
-   Source read at f87f6af and as changed by the commit that adds this file.
+(* Who publishes the staged output files of src/main/run_outputs.c, and who
+   removes them, when the run can end at any point.
 
-   Sources, functions and shared state:
-   - src/main/run_outputs.c:146-233: cleanup.state (NONE, ARMED, DISCARDING,
-     CLAIMING, PUBLISHING); remove_work (:169-176), which repeats its unlinks
-     while rmdir (:174) finds the directory not empty; await_end;
-     discard_work (:187-203), exit()'s cleanup: it blocks the interrupts on
-     its own thread (:190), takes the work files only from ARMED, polling
-     while main holds CLAIMING (:192-195), removes them and stores NONE
-     (:197-198), then unblocks the interrupts (:202); discard_on_signal (:208-218), whose compare-and-swap takes
-     them from ARMED and which polls while the state is DISCARDING or
-     CLAIMING, then raises; discard_on_interrupt.
-   - run_outputs_stage (:267-330): the interrupts blocked on main (:285),
-     mkdtemp (:286), arm (:307), atexit(discard_work) (:309), the handlers
-     (:328), the mask restored (:329).
-   - run_outputs_publish (:334-409): checks, the interrupts blocked on main
-     (:360), the claim from ARMED to CLAIMING (:362), the util_exiting read
-     (:363), PUBLISHING or ARMED stored (:364), the mask restored (:365),
-     renames (:370-384), backup unlinks (:385-388), NONE stored and
-     remove_work (:389-390), rollback (:393-404), which re-arms only when
-     every old file is back (:407), util_exit (:408).
-   - src/blbutil/utilities.c:54-95: util_exit's exiting flag (:70) lets the
-     first caller reach exit(1); a later caller pauses forever.
-     util_exiting (:89) reads the flag. util_oom drops every util_try frame
-     first.
-   - src/bgen/bgen_files.c: remove_partial, registered at main.c:152 after
-     discard_work, so exit() runs it first. It removes the BGEN work files
-     unless bgen_files_complete (bgen_writer.c:722) ran, and afterwards
-     bgen_files_open refuses.
-   - src/main/main.c:141-184: stage :151, the reader threads start in
-     sliding_window_open :153, window_writer_open :154 creates the BGEN and
-     VCF work files (window_writer.c:265-268), window_writer_close :177
-     writes the index (:507) then completes BGEN (:508), publish :178,
-     sliding_window_close :180 joins the reader threads, return 0 :183.
-   - Which threads can exit during publication: src/vcf/sliding_window.c
-     (the reader is parked in hand_over, :391-400, once it handed over the
-     last window), src/vcf/block_reader.c, src/blbutil/parallel.c:40-58,
-     src/blbutil/line_reader.c:108,128, src/beagleutil/chrom_ids.c:23-30.
+   cleanup.lock covers cleanup.armed and every step that publishes or removes
+   a work file. Three parties take it:
+   - main, in run_outputs_publish, for replace_all and remove_backups;
+   - exit() on any thread, in discard_work;
+   - the interrupt thread, in await_interrupt. It takes SIGHUP, SIGINT or
+     SIGTERM with sigwait, removes the work files and keeps the lock until the
+     process ends. hold_interrupts blocks these signals before mkdtemp, on main
+     and so on every later thread, and one that arrives before the interrupt
+     thread starts waits for it.
 
-   Threads. Main, and Others: the threads that live from main.c:153 to the
-   join at :180, and htslib's BGZF threads (window_writer.c:270,
-   line_reader.c:73), which only host handlers. The sliding-window reader
-   cannot exit once parked. The
-   block-reader threads of a reference VCF keep reading ahead when the
-   target ended first: util_oom in line_reader_next_raw or chrom_ids_index
-   on the reader thread, and util_oom or parallel.c:52's util_exit, outside
-   any util_try, on the parser thread, reach exit(1). With OthersExit each
-   Other may call util_exit at any step before the join; without it the
-   Others only host signal handlers.
+   Main creates the work files without the lock (open_fd, and vcf_index_write
+   for the index), so a file can appear after remove_work unlinked its path.
+   remove_work then makes another pass.
 
-   Signals. Signals counts the SIGHUP, SIGINT or SIGTERM arrivals that are
-   not ignored; one inherited as ignored never arrives. Until :329 main, the
-   only thread, holds them back, so none arrives before the handlers are in
-   place. Then the kernel runs discard_on_signal on any live thread that
-   neither runs it already, nor is inside exit()'s discard_work, nor is main
-   between :360 and :365. The model also lets one run on a thread at
-   "dclaim", which the code has blocked: this only adds behaviours. signal(sig,
-   SIG_DFL) and raise(sig) end the process in one step when the handler
-   returns.
+   Also modelled: util_exit's exiting flag (src/blbutil/utilities.c), whose
+   first caller runs exit(1) and whose later callers pause; remove_partial
+   (src/bgen/bgen_files.c), which exit() runs before discard_work; and
+   sliding_window_close, which joins the reader threads after publication.
 
-   Steps. Each atomic compare-and-swap and store is one step, except that
-   the util_exiting read at :363 and the store at :364 are one: publication
-   starts at that read. remove_work is one step per unlink, then rmdir; a failed rmdir on
-   a non-empty directory starts another pass, N+1 passes at most, where
-   the code allows RUN_OUTPUT_COUNT+1. Each rename and unlink of publish and
-   rollback is one step. A rename fails when its source or the directory is
-   gone; RenameFails and RestoreFails also let it fail for another reason.
-   rmdir succeeds only on an empty directory.
+   Init chooses which outputs existed, whether there is BGEN output and
+   whether main writes an index. Every run lets main fail at any step before
+   publication, any rename and any rollback step fail, each reader thread in
+   Others call util_exit, and one signal arrive, all at any time.
 
-   Outputs. 1 is the index, 2 the VCF and 3 stands for the BGEN members.
-   Every output is staged, and those in Existed had an old file. The old
-   file is absent, at its destination, in old.* (backup) or gone. The new
-   file is unwritten (none), in new.* (work), at its destination or gone.
+   Steps. Taking the lock and reading what it covers is one step, and so is
+   the last step under the lock and its release. Each unlink, rename and rmdir
+   is a step of its own. rmdir succeeds only on an empty directory.
 
-   Waits: "paused" (util_exit's later caller), "pubwait" and "dwait"
-   (await_end from :366 and :200) end only with the process, so a wait
-   that nothing ends shows as a Terminates violation, and as a deadlock in
-   the invariant runs. A handler's "hwait" ends when the state leaves
-   DISCARDING and CLAIMING, or with the process; exit() at "dclaim" polls
-   until the state leaves CLAIMING.
+   Fairness: weak fairness on main and on every step a thread takes once it
+   started to exit or took a signal. The signal and an error on another thread
+   have none.
 
-   Fairness: weak fairness on main's steps and on every step a thread or
-   handler takes once started. Signal arrival, an Other's exit and main's
-   injected errors have none.
+   Not modelled: another process that uses the prefix; outputs written
+   directly, without staging; a backup that remove_backups cannot unlink; an
+   error after publication on main; a second signal, which stays blocked until
+   await_interrupt has removed the work files; and PID 1, on which the default
+   action has no effect and await_interrupt calls _exit. The BGEN members are
+   one output. *)
+EXTENDS Naturals
 
-   Assumptions and omissions: exclusive use of the prefix; util_strndup's
-   out-of-memory exit before :307, an atexit or stat failure at :309-312,
-   a failed backup unlink at :386, and a util_exit after :390 (run_stats_close
-   or trace_close, main.c:179-181) are not injected; outputs written
-   directly, without staging, are not described; a later util_exit caller
-   pauses, and the model has no state in which two exit() calls would
-   differ; run_outputs_free no longer discards; :328 installs the three
-   handlers in one step; the BGEN members are one output, created before
-   the VCF. A handler that waited
-   forever for exit() could hold a stdio lock that exit() needs; the model
-   has no locks, so it cannot show why the handler polls instead. *)
-EXTENDS Naturals, Sequences
-
-CONSTANTS N, Existed, WriteIndex, Others, OthersExit, Signals, ErrorBeforePub,
-          RenameFails, RestoreFails, Start
+CONSTANT Others
 
 Main == "main"
-Threads == {Main} \cup Others
-Files == 1..N
-NONE == "NONE"
-ARMED == "ARMED"
-DISCARDING == "DISCARDING"
-CLAIMING == "CLAIMING"
-PUBLISHING == "PUBLISHING"
-States == {NONE, ARMED, DISCARDING, CLAIMING, PUBLISHING}
+Intr == "interrupt"
+Threads == {Main, Intr} \cup Others
+Files == 1..3   \* the index, the VCF and the BGEN members, in replace_all's order
+Free == "free"
 
-ASSUME /\ N \in {2, 3}
-       /\ Existed \subseteq Files /\ (Existed \ {1}) # {}
-       /\ {WriteIndex, OthersExit, ErrorBeforePub, RenameFails, RestoreFails} \subseteq BOOLEAN
-       /\ Signals \in Nat
-       /\ Start \in {"stage", "write", "publish"}
-       /\ Main \notin Others
+ASSUME Main \notin Others /\ Intr \notin Others
 
-HasNew(f) == f > 1 \/ WriteIndex
-Bgen == {f \in Files : f = 3}
-\* Work files in the order main creates them: window_writer.c:265, :268, :507.
-Creates == (IF N = 3 THEN <<3>> ELSE <<>>) \o <<2>> \o (IF WriteIndex THEN <<1>> ELSE <<>>)
-\* remove_work's order, the suffixes order of run_outputs.c:26-28.
-Unlinks == <<2>> \o (IF N = 3 THEN <<3>> ELSE <<>>) \o <<1>>
-StartPc == CASE Start = "stage" -> "mkdtemp"
-             [] Start = "write" -> "write"
-             [] OTHER -> "check"
+\* remove_work's order.
+Unlinks == <<2, 3, 1>>
 
 VARIABLES
-    state,          \* cleanup.state
-    exiting,        \* util_exit's exiting flag
-    proc,           \* "running", or how the process ended: "exit0", "exit1" or "signal"
-    handlers,       \* :328 installed discard_on_signal
-    pending,        \* signals yet to arrive
-    finished,       \* bgen_files.c's finished flag
-    dir,            \* the staging directory exists
-    oldLoc,         \* per output: "absent", "dest", "backup" or "gone"
-    newLoc,         \* per output: "none", "work", "dest" or "gone"
-    pc,             \* per thread: its own program point
-    ctx,            \* per thread: whose remove_work it runs: "exit0", "exit1" (exit()) or "pub" (:390)
-    seen,           \* per thread: the state that :362 last found, or CLAIMING once main gave the files back
-    hpc,            \* per thread: "none", or the step of the handler running on it
-    ri,             \* per thread: the next position in Unlinks that remove_work unlinks
-    rp,             \* per thread: remove_work's completed passes
-    i,              \* main's loop index
-    saved,          \* publish's saved[]
-    installed,      \* publish's installed[]
-    restoreFailed,  \* outputs whose rollback rename failed (:397)
-    mdest,          \* per output: what main's own renames left at the destination: "old", "new" or "none"
-    mphase,         \* "stage", "pre", "pub" (once :364 stores PUBLISHING), "post" (renames done) or "failed" (rolled back)
-    errEarly        \* some thread called util_exit before main's :363 read
+    existed,    \* the outputs that existed before the run
+    new,        \* the outputs this run writes
+    lock,       \* cleanup.lock's holder, or Free
+    armed,      \* cleanup.armed
+    u,          \* remove_work's next position in Unlinks
+    pass,       \* remove_work's completed passes
+    proc,       \* "running", or how the process ended: "exit0", "exit1" or "signal"
+    signal,     \* a signal has arrived, and stays blocked until await_interrupt takes it
+    exiting,    \* util_exit's exiting flag, which await_interrupt sets too
+    finished,   \* bgen_files.c's finished flag
+    dir,        \* the private directory exists
+    oldLoc,     \* per output, the old file: "absent", "dest", "backup" or "gone"
+    newLoc,     \* per output, the new file: "none", "work", "dest" or "gone"
+    pc,         \* per thread
+    i,          \* main's loop index
+    saved,      \* replace_all's saved[]
+    installed,  \* replace_all's installed[]
+    stuck,      \* the outputs whose rollback step failed
+    phase,      \* "before", "publishing", "done" or "failed" (rolled back)
+    early       \* a thread called util_exit before publication started
 
-process == <<state, exiting, proc, handlers, pending, finished>>
+inputs == <<existed, new>>
+removal == <<u, pass>>
+process == <<proc, signal, exiting, finished>>
 disk == <<dir, oldLoc, newLoc>>
-threads == <<pc, ctx, seen, hpc, ri, rp>>
-records == <<i, saved, installed, restoreFailed, mdest>>
-vars == <<process, disk, threads, records, mphase, errEarly>>
+moves == <<saved, installed, stuck>>
+vars == <<inputs, lock, armed, removal, process, disk, pc, i, moves, phase, early>>
 
 Init ==
-    /\ state = IF Start = "stage" THEN NONE ELSE ARMED
-    /\ exiting = FALSE
-    /\ proc = "running"
-    /\ handlers = (Start # "stage")
-    /\ pending = Signals
-    /\ finished = (Start = "publish")
-    /\ dir = (Start # "stage")
-    /\ oldLoc = [f \in Files |-> IF f \in Existed THEN "dest" ELSE "absent"]
-    /\ newLoc = [f \in Files |-> IF Start = "publish" /\ HasNew(f) THEN "work" ELSE "none"]
-    /\ pc = [t \in Threads |-> IF t = Main THEN StartPc ELSE "run"]
-    /\ ctx = [t \in Threads |-> "exit1"]
-    /\ seen = [t \in Threads |-> NONE]
-    /\ hpc = [t \in Threads |-> "none"]
-    /\ ri = [t \in Threads |-> 1]
-    /\ rp = [t \in Threads |-> 0]
-    /\ i = 1
-    /\ saved = {} /\ installed = {} /\ restoreFailed = {}
-    /\ mdest = [f \in Files |-> IF f \in Existed THEN "old" ELSE "none"]
-    /\ mphase = IF Start = "stage" THEN "stage" ELSE "pre"
-    /\ errEarly = FALSE
+    /\ new \in {{2}, {1, 2}, {2, 3}, {1, 2, 3}}
+    \* Only an old VCF or BGEN file makes run_outputs_stage stage the run.
+    /\ existed \in {e \in SUBSET Files : e \ {1} # {} /\ (3 \in e => 3 \in new)}
+    /\ lock = Free /\ armed = FALSE
+    /\ u = 1 /\ pass = 0
+    /\ proc = "running" /\ signal = FALSE /\ exiting = FALSE /\ finished = FALSE
+    /\ dir = FALSE
+    /\ oldLoc = [f \in Files |-> IF f \in existed THEN "dest" ELSE "absent"]
+    /\ newLoc = [f \in Files |-> "none"]
+    /\ pc = [t \in Threads |-> IF t = Main THEN "stage" ELSE "none"]
+    /\ i = 3
+    /\ saved = {} /\ installed = {} /\ stuck = {}
+    /\ phase = "before" /\ early = FALSE
 
-\* The thread runs its own code: the process lives and no handler runs on it.
-Live(t) == proc = "running" /\ hpc[t] = "none"
-\* exit()'s discard_work blocks the interrupts on its thread (:190) until it
-\* has stored NONE (:202), and for good once it waits; main blocks them while
-\* it holds CLAIMING (:360-365).
-Masked(t) == \/ ctx[t] # "pub" /\ pc[t] \in {"drm", "drmdir", "dwait"}
-             \/ t = Main /\ pc[t] = "excheck"
-InDir(f) == oldLoc[f] = "backup" \/ newLoc[f] = "work"
-Empty == \A f \in Files : ~InDir(f)
-\* unlink of a work path: a missing file stays missing.
-Unlink(f) == newLoc' = [newLoc EXCEPT ![f] = IF @ = "work" THEN "gone" ELSE @]
-\* rmdir fails on a non-empty directory: remove_work makes another pass.
-Retry(t) == dir /\ ~Empty /\ rp[t] < N
+At(t, label) == proc = "running" /\ pc[t] = label
+Goto(t, label) == pc' = [pc EXCEPT ![t] = label]
 
-\* util_exit outside util_try (utilities.c:70-86). The first caller runs
-\* exit(1), whose atexit handlers are remove_partial, once main.c:152 has
-\* registered it, then discard_work. A later caller pauses forever.
+------------------------------------------------------------------------------
+(* Ending the run: util_exit, exit() and the interrupt thread. *)
+
+\* util_exit outside util_try, and util_oom.
 UtilExit(t) ==
     /\ exiting' = TRUE
-    /\ errEarly' = (errEarly \/ mphase \in {"stage", "pre"})
-    /\ IF exiting
-       THEN /\ pc' = [pc EXCEPT ![t] = "paused"]
-            /\ UNCHANGED ctx
-       ELSE /\ pc' = [pc EXCEPT ![t] = IF mphase = "stage" THEN "dclaim" ELSE "partial"]
-            /\ ctx' = [ctx EXCEPT ![t] = "exit1"]
+    /\ early' = (early \/ phase = "before")
+    /\ Goto(t, IF exiting THEN "paused" ELSE "partial")
 
------------------------------------------------------------------------------
-(* exit() and remove_work on any thread. *)
-
-\* remove_partial (bgen_files.c:16-23) removes the BGEN work files unless bgen_files_complete ran.
+\* remove_partial removes the BGEN work files unless bgen_files_complete ran,
+\* and afterwards bgen_files_open refuses.
 ExitPartial(t) ==
-    /\ Live(t) /\ pc[t] = "partial"
+    /\ At(t, "partial")
     /\ finished' = TRUE
-    /\ newLoc' = IF finished THEN newLoc
-                 ELSE [f \in Files |-> IF f \in Bgen /\ newLoc[f] = "work" THEN "gone" ELSE newLoc[f]]
-    /\ pc' = [pc EXCEPT ![t] = "dclaim"]
-    /\ UNCHANGED <<state, exiting, proc, handlers, pending, dir, oldLoc, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
+    /\ newLoc' = IF ~finished /\ newLoc[3] = "work" THEN [newLoc EXCEPT ![3] = "gone"] ELSE newLoc
+    /\ Goto(t, "discard")
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, signal, exiting, dir, oldLoc, i, moves, phase, early>>
 
-\* :190-201 block the interrupts, then the compare-and-swap from ARMED,
-\* polled while main holds CLAIMING. DISCARDING: a handler ends the process. NONE or
-\* PUBLISHING: leave the files, and exit() ends the process.
-DiscardClaim(t) ==
-    /\ Live(t) /\ pc[t] = "dclaim" /\ state # CLAIMING
-    /\ CASE state = ARMED ->
-              /\ state' = DISCARDING
-              /\ pc' = [pc EXCEPT ![t] = "drm"] /\ ri' = [ri EXCEPT ![t] = 1] /\ rp' = [rp EXCEPT ![t] = 0]
-              /\ UNCHANGED proc
-         [] state = DISCARDING ->
-              /\ pc' = [pc EXCEPT ![t] = "dwait"] /\ UNCHANGED <<state, proc, ri, rp>>
-         [] OTHER ->
-              /\ proc' = ctx[t] /\ UNCHANGED <<state, pc, ri, rp>>
-    /\ UNCHANGED <<exiting, handlers, pending, finished, disk, ctx, seen, hpc, records, mphase, errEarly>>
+\* discard_work.
+ExitDiscard(t) ==
+    /\ At(t, "discard") /\ lock = Free
+    /\ IF armed
+       THEN lock' = t /\ armed' = FALSE /\ u' = 1 /\ pass' = 0 /\ Goto(t, "unlink")
+       ELSE UNCHANGED <<lock, armed, removal>> /\ Goto(t, "end")
+    /\ UNCHANGED <<inputs, process, disk, i, moves, phase, early>>
 
-\* remove_work :170-173, one unlink per step.
-DiscardUnlink(t) ==
-    /\ Live(t) /\ pc[t] = "drm"
-    /\ Unlink(Unlinks[ri[t]])
-    /\ IF ri[t] = N
-       THEN pc' = [pc EXCEPT ![t] = "drmdir"] /\ UNCHANGED ri
-       ELSE ri' = [ri EXCEPT ![t] = @ + 1] /\ UNCHANGED pc
-    /\ UNCHANGED <<process, dir, oldLoc, ctx, seen, hpc, rp, records, mphase, errEarly>>
+\* Only main's return after publication ends with status 0.
+ExitEnd(t) ==
+    /\ At(t, "end")
+    /\ proc' = IF t = Main /\ phase = "done" THEN "exit0" ELSE "exit1"
+    /\ UNCHANGED <<inputs, lock, armed, removal, signal, exiting, finished, disk, pc, i, moves, phase, early>>
 
-\* :174 rmdir. Publication goes on to the join; exit() stores NONE (:198).
-DiscardRmdir(t) ==
-    /\ Live(t) /\ pc[t] = "drmdir"
-    /\ IF Retry(t)
-       THEN /\ pc' = [pc EXCEPT ![t] = "drm"] /\ ri' = [ri EXCEPT ![t] = 1] /\ rp' = [rp EXCEPT ![t] = @ + 1]
-            /\ UNCHANGED <<dir, state>>
-       ELSE /\ dir' = (dir /\ ~Empty)
-            /\ UNCHANGED <<ri, rp>>
-            /\ IF ctx[t] = "pub"
-               THEN pc' = [pc EXCEPT ![t] = "join"] /\ UNCHANGED state
-               ELSE state' = NONE /\ pc' = [pc EXCEPT ![t] = "dend"]
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, oldLoc, newLoc, ctx, seen, hpc, records, mphase, errEarly>>
+SignalArrives ==
+    /\ proc = "running" /\ ~signal /\ signal' = TRUE
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, exiting, finished, disk, pc, i, moves, phase, early>>
 
-\* exit() runs the remaining atexit handlers and ends the process.
-DiscardEnd(t) ==
-    /\ Live(t) /\ pc[t] = "dend"
-    /\ proc' = ctx[t]
-    /\ UNCHANGED <<state, exiting, handlers, pending, finished, disk, threads, records, mphase, errEarly>>
+\* await_interrupt.
+InterruptTake ==
+    /\ At(Intr, "wait") /\ signal /\ lock = Free
+    /\ lock' = Intr /\ armed' = FALSE
+    /\ u' = 1 /\ pass' = 0
+    /\ exiting' = TRUE
+    /\ Goto(Intr, IF armed THEN "unlink" ELSE "raise")
+    /\ UNCHANGED <<inputs, proc, signal, finished, disk, i, moves, phase, early>>
 
------------------------------------------------------------------------------
-(* Signals and discard_on_signal. *)
-
-\* The kernel runs discard_on_signal on a live thread that is not running it
-\* already and is not inside exit()'s discard_work.
-SignalArrive(t) ==
-    /\ proc = "running" /\ pending > 0 /\ handlers
-    /\ hpc[t] = "none" /\ pc[t] # "joined" /\ ~Masked(t)
-    /\ hpc' = [hpc EXCEPT ![t] = "cas"]
-    /\ pending' = pending - 1
-    /\ UNCHANGED <<state, exiting, proc, handlers, finished, disk, pc, ctx, seen, ri, rp, records, mphase, errEarly>>
-
-\* :210 the compare-and-swap from ARMED takes the work files.
-HandlerTake(t) ==
-    /\ proc = "running" /\ hpc[t] = "cas" /\ state = ARMED
-    /\ state' = DISCARDING
-    /\ hpc' = [hpc EXCEPT ![t] = "rm"]
-    /\ ri' = [ri EXCEPT ![t] = 1] /\ rp' = [rp EXCEPT ![t] = 0]
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, pc, ctx, seen, records, mphase, errEarly>>
-
-\* :210-214 another handler or exit() is discarding, or main holds CLAIMING: poll.
-HandlerAwait(t) ==
-    /\ proc = "running" /\ hpc[t] = "cas" /\ state \in {DISCARDING, CLAIMING}
-    /\ hpc' = [hpc EXCEPT ![t] = "hwait"]
-    /\ UNCHANGED <<process, disk, pc, ctx, seen, ri, rp, records, mphase, errEarly>>
-
-\* exit() stored NONE, or main decided: the compare-and-swap again.
-HandlerResume(t) ==
-    /\ proc = "running" /\ hpc[t] = "hwait" /\ state \notin {DISCARDING, CLAIMING}
-    /\ hpc' = [hpc EXCEPT ![t] = "cas"]
-    /\ UNCHANGED <<process, disk, pc, ctx, seen, ri, rp, records, mphase, errEarly>>
-
-\* NONE or PUBLISHING: nothing to discard.
-HandlerPass(t) ==
-    /\ proc = "running" /\ hpc[t] = "cas" /\ state \in {NONE, PUBLISHING}
-    /\ hpc' = [hpc EXCEPT ![t] = "raise"]
-    /\ UNCHANGED <<process, disk, pc, ctx, seen, ri, rp, records, mphase, errEarly>>
-
-HandlerUnlink(t) ==
-    /\ proc = "running" /\ hpc[t] = "rm"
-    /\ Unlink(Unlinks[ri[t]])
-    /\ IF ri[t] = N
-       THEN hpc' = [hpc EXCEPT ![t] = "rmdir"] /\ UNCHANGED ri
-       ELSE ri' = [ri EXCEPT ![t] = @ + 1] /\ UNCHANGED hpc
-    /\ UNCHANGED <<process, dir, oldLoc, pc, ctx, seen, rp, records, mphase, errEarly>>
-
-HandlerRmdir(t) ==
-    /\ proc = "running" /\ hpc[t] = "rmdir"
-    /\ IF Retry(t)
-       THEN /\ hpc' = [hpc EXCEPT ![t] = "rm"] /\ ri' = [ri EXCEPT ![t] = 1] /\ rp' = [rp EXCEPT ![t] = @ + 1]
-            /\ UNCHANGED dir
-       ELSE /\ dir' = (dir /\ ~Empty) /\ hpc' = [hpc EXCEPT ![t] = "raise"]
-            /\ UNCHANGED <<ri, rp>>
-    /\ UNCHANGED <<process, oldLoc, newLoc, pc, ctx, seen, records, mphase, errEarly>>
-
-\* :216-217 the default action ends the process once the handler returns.
-HandlerRaise(t) ==
-    /\ proc = "running" /\ hpc[t] = "raise"
+InterruptRaise ==
+    /\ At(Intr, "raise")
     /\ proc' = "signal"
-    /\ UNCHANGED <<state, exiting, handlers, pending, finished, disk, threads, records, mphase, errEarly>>
+    /\ UNCHANGED <<inputs, lock, armed, removal, signal, exiting, finished, disk, pc, i, moves, phase, early>>
 
------------------------------------------------------------------------------
-(* The other threads. *)
+Empty == \A f \in Files : oldLoc[f] # "backup" /\ newLoc[f] # "work"
 
-\* util_oom, or util_exit outside util_try, before the join at main.c:180.
+\* remove_work, on whichever thread holds the lock.
+RemoveUnlink(t) ==
+    /\ At(t, "unlink")
+    /\ newLoc' = [newLoc EXCEPT ![Unlinks[u]] = IF @ = "work" THEN "gone" ELSE @]
+    /\ IF u = 3 THEN Goto(t, "rmdir") /\ UNCHANGED u ELSE u' = u + 1 /\ UNCHANGED pc
+    /\ UNCHANGED <<inputs, lock, armed, pass, process, dir, oldLoc, i, moves, phase, early>>
+
+RemoveRmdir(t) ==
+    /\ At(t, "rmdir")
+    /\ IF dir /\ ~Empty /\ pass < 3
+       THEN u' = 1 /\ pass' = pass + 1 /\ Goto(t, "unlink") /\ UNCHANGED <<lock, dir, phase>>
+       ELSE /\ dir' = (dir /\ ~Empty)
+            /\ UNCHANGED removal
+            /\ CASE t = Intr -> Goto(t, "raise") /\ UNCHANGED <<lock, phase>>
+                 [] t = Main /\ phase = "publishing" -> Goto(t, "join") /\ lock' = Free /\ phase' = "done"
+                 [] OTHER -> Goto(t, "end") /\ lock' = Free /\ UNCHANGED phase
+    /\ UNCHANGED <<inputs, armed, process, oldLoc, newLoc, i, moves, early>>
+
+\* A reader thread reports an error, before main joins it.
 OtherExit(o) ==
-    /\ OthersExit /\ Live(o) /\ pc[o] = "run" /\ mphase # "stage"
+    /\ At(o, "run")
     /\ UtilExit(o)
-    /\ UNCHANGED <<state, proc, handlers, pending, finished, disk, seen, hpc, ri, rp, records, mphase>>
-
------------------------------------------------------------------------------
-(* The main thread. *)
-
-\* :286 mkdtemp, :307 arm, :309 atexit(discard_work), with the interrupts held back since :285.
-MainStage ==
-    /\ Live(Main) /\ pc[Main] = "mkdtemp"
-    /\ dir' = TRUE /\ state' = ARMED
-    /\ pc' = [pc EXCEPT ![Main] = "plan"]
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, oldLoc, newLoc, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* :313-327 record the work paths, :328 installs the handlers and :329 restores the mask.
-MainHandlers ==
-    /\ Live(Main) /\ pc[Main] = "plan"
-    /\ handlers' = TRUE /\ mphase' = "pre"
-    /\ pc' = [pc EXCEPT ![Main] = "write"]
-    /\ UNCHANGED <<state, exiting, proc, pending, finished, disk, ctx, seen, hpc, ri, rp, records, errEarly>>
-
-\* open(O_CREAT) needs the directory, and bgen_files_open refuses once remove_partial ran.
-CanCreate == dir /\ ~(Creates[i] \in Bgen /\ finished)
-
-MainCreate ==
-    /\ Live(Main) /\ pc[Main] = "write" /\ CanCreate
-    /\ newLoc' = [newLoc EXCEPT ![Creates[i]] = "work"]
-    /\ IF i = Len(Creates)
-       THEN pc' = [pc EXCEPT ![Main] = "close"] /\ i' = 1
-       ELSE i' = i + 1 /\ UNCHANGED pc
-    /\ UNCHANGED <<process, dir, oldLoc, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-
-\* The open fails: "Error opening".
-MainCreateFails ==
-    /\ Live(Main) /\ pc[Main] = "write" /\ ~CanCreate
-    /\ UtilExit(Main)
-    /\ UNCHANGED <<state, proc, handlers, pending, finished, disk, seen, hpc, ri, rp, records, mphase>>
-
-\* bgen_files_complete (bgen_writer.c:722) in window_writer_close.
-MainComplete ==
-    /\ Live(Main) /\ pc[Main] = "close"
-    /\ finished' = TRUE
-    /\ pc' = [pc EXCEPT ![Main] = "check"]
-    /\ UNCHANGED <<state, exiting, proc, handlers, pending, disk, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* An error that main raises before publication.
-MainError ==
-    /\ ErrorBeforePub /\ Live(Main) /\ pc[Main] \in {"plan", "write", "close", "check"}
-    /\ UtilExit(Main)
-    /\ UNCHANGED <<state, proc, handlers, pending, finished, disk, seen, hpc, ri, rp, records, mphase>>
-
-\* :347 stats the work file of each destination it replaces.
-CheckOk == \A f \in Existed : HasNew(f) => newLoc[f] = "work"
-
-MainCheck ==
-    /\ Live(Main) /\ pc[Main] = "check" /\ CheckOk
-    /\ pc' = [pc EXCEPT ![Main] = "cas"]
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* :347 "Error writing".
-MainCheckFails ==
-    /\ Live(Main) /\ pc[Main] = "check" /\ ~CheckOk
-    /\ UtilExit(Main)
-    /\ UNCHANGED <<state, proc, handlers, pending, finished, disk, seen, hpc, ri, rp, records, mphase>>
-
-\* :360 block the interrupts on main, :362 claim ARMED as CLAIMING; when the claim fails, :366 await_end.
-MainPublish ==
-    /\ Live(Main) /\ pc[Main] = "cas" /\ state = ARMED
-    /\ state' = CLAIMING
-    /\ pc' = [pc EXCEPT ![Main] = "excheck"] /\ i' = 1
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-MainPublishAwaits ==
-    /\ Live(Main) /\ pc[Main] = "cas" /\ state # ARMED
-    /\ seen' = [seen EXCEPT ![Main] = state]
-    /\ pc' = [pc EXCEPT ![Main] = "pubwait"]
-    /\ UNCHANGED <<process, disk, ctx, hpc, ri, rp, records, mphase, errEarly>>
-
-\* :363-365 util_exiting decides: store PUBLISHING, or give the work files
-\* back to exit() on another thread as ARMED and await_end; then restore
-\* the mask.
-MainExitCheck ==
-    /\ Live(Main) /\ pc[Main] = "excheck"
-    /\ IF exiting
-       THEN /\ state' = ARMED /\ seen' = [seen EXCEPT ![Main] = CLAIMING]
-            /\ pc' = [pc EXCEPT ![Main] = "pubwait"] /\ UNCHANGED mphase
-       ELSE /\ state' = PUBLISHING /\ mphase' = "pub"
-            /\ pc' = [pc EXCEPT ![Main] = "save"] /\ UNCHANGED seen
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, ctx, hpc, ri, rp, records, errEarly>>
-
-Rollback == pc' = [pc EXCEPT ![Main] = "rollback"] /\ i' = N
-AfterSave == IF i = 1 THEN i' = 2 /\ UNCHANGED pc
-                      ELSE pc' = [pc EXCEPT ![Main] = "install"] /\ UNCHANGED i
-
-\* :374-377 move an old file to old.*.
-MainSave ==
-    /\ Live(Main) /\ pc[Main] = "save"
-    /\ i \in Existed => dir
-    /\ IF i \in Existed
-       THEN /\ oldLoc' = [oldLoc EXCEPT ![i] = "backup"]
-            /\ saved' = saved \cup {i}
-            /\ mdest' = [mdest EXCEPT ![i] = "none"]
-       ELSE UNCHANGED <<oldLoc, saved, mdest>>
-    /\ AfterSave
-    /\ UNCHANGED <<process, dir, newLoc, ctx, seen, hpc, ri, rp, installed, restoreFailed, mphase, errEarly>>
-
-MainSaveFails ==
-    /\ Live(Main) /\ pc[Main] = "save" /\ i \in Existed /\ (~dir \/ RenameFails)
-    /\ Rollback
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-
-AfterInstall == IF i = N THEN pc' = [pc EXCEPT ![Main] = "index"] /\ UNCHANGED i
-                         ELSE pc' = [pc EXCEPT ![Main] = "save"] /\ i' = i + 1
-
-\* :378-381 rename new.* to the destination.
-MainInstall ==
-    /\ Live(Main) /\ pc[Main] = "install" /\ newLoc[i] = "work"
-    /\ newLoc' = [newLoc EXCEPT ![i] = "dest"]
-    /\ installed' = installed \cup {i}
-    /\ mdest' = [mdest EXCEPT ![i] = "new"]
-    /\ AfterInstall
-    /\ UNCHANGED <<process, dir, oldLoc, ctx, seen, hpc, ri, rp, saved, restoreFailed, mphase, errEarly>>
-
-MainInstallFails ==
-    /\ Live(Main) /\ pc[Main] = "install" /\ (newLoc[i] # "work" \/ RenameFails)
-    /\ Rollback
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-
-\* :383-384 install the new index last.
-MainIndex ==
-    /\ Live(Main) /\ pc[Main] = "index" /\ (WriteIndex => newLoc[1] = "work")
-    /\ newLoc' = IF WriteIndex THEN [newLoc EXCEPT ![1] = "dest"] ELSE newLoc
-    /\ mdest' = IF WriteIndex THEN [mdest EXCEPT ![1] = "new"] ELSE mdest
-    /\ mphase' = "post"
-    /\ pc' = [pc EXCEPT ![Main] = "drop"] /\ i' = 1
-    /\ UNCHANGED <<process, dir, oldLoc, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, errEarly>>
-
-MainIndexFails ==
-    /\ Live(Main) /\ pc[Main] = "index" /\ WriteIndex /\ (newLoc[1] # "work" \/ RenameFails)
-    /\ Rollback
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-
-\* :385-388 unlink each backup.
-MainDrop ==
-    /\ Live(Main) /\ pc[Main] = "drop"
-    /\ oldLoc' = IF i \in saved THEN [oldLoc EXCEPT ![i] = "gone"] ELSE oldLoc
-    /\ IF i = N
-       THEN pc' = [pc EXCEPT ![Main] = "release"] /\ UNCHANGED i
-       ELSE i' = i + 1 /\ UNCHANGED pc
-    /\ UNCHANGED <<process, dir, newLoc, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, mdest, mphase, errEarly>>
-
-\* :389 store NONE, then :390 remove_work on main.
-MainRelease ==
-    /\ Live(Main) /\ pc[Main] = "release"
-    /\ state' = NONE
-    /\ pc' = [pc EXCEPT ![Main] = "drm"] /\ ctx' = [ctx EXCEPT ![Main] = "pub"]
-    /\ ri' = [ri EXCEPT ![Main] = 1] /\ rp' = [rp EXCEPT ![Main] = 0]
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, seen, hpc, records, mphase, errEarly>>
-
-AfterRestore == IF i = 1 THEN pc' = [pc EXCEPT ![Main] = "failed"] /\ mphase' = "failed" /\ UNCHANGED i
-                         ELSE i' = i - 1 /\ UNCHANGED <<pc, mphase>>
-
-\* :394-404 from the last output back: rename old.* over the destination, or
-\* unlink a new file installed where no old one was.
-MainRestore ==
-    /\ Live(Main) /\ pc[Main] = "rollback"
-    /\ CASE i \in saved ->
-              /\ oldLoc' = [oldLoc EXCEPT ![i] = "dest"]
-              /\ newLoc' = [newLoc EXCEPT ![i] = IF @ = "dest" THEN "gone" ELSE @]
-              /\ mdest' = [mdest EXCEPT ![i] = "old"]
-         [] i \notin saved /\ i \in installed ->
-              /\ newLoc' = [newLoc EXCEPT ![i] = "gone"]
-              /\ mdest' = [mdest EXCEPT ![i] = "none"]
-              /\ UNCHANGED oldLoc
-         [] OTHER -> UNCHANGED <<oldLoc, newLoc, mdest>>
-    /\ AfterRestore
-    /\ UNCHANGED <<process, dir, ctx, seen, hpc, ri, rp, saved, installed, restoreFailed, errEarly>>
-
-\* :397-399 or :401-402: the rename or unlink fails and the file stays.
-MainRestoreFails ==
-    /\ Live(Main) /\ pc[Main] = "rollback" /\ RestoreFails /\ (i \in saved \/ i \in installed)
-    /\ restoreFailed' = IF i \in saved THEN restoreFailed \cup {i} ELSE restoreFailed
-    /\ AfterRestore
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, saved, installed, mdest, errEarly>>
-
-\* :407 with every old file back, exit() may discard the work files.
-MainRearm ==
-    /\ Live(Main) /\ pc[Main] = "failed"
-    /\ state' = IF restoreFailed = {} THEN ARMED ELSE state
-    /\ pc' = [pc EXCEPT ![Main] = "failexit"]
-    /\ UNCHANGED <<exiting, proc, handlers, pending, finished, disk, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* :408 "Error replacing".
-MainFailed ==
-    /\ Live(Main) /\ pc[Main] = "failexit"
-    /\ UtilExit(Main)
-    /\ UNCHANGED <<state, proc, handlers, pending, finished, disk, seen, hpc, ri, rp, records, mphase>>
-
-\* main.c:180 joins the reader threads once they return.
-MainJoin ==
-    /\ Live(Main) /\ pc[Main] = "join"
-    /\ \A o \in Others : pc[o] = "run" /\ hpc[o] = "none"
-    /\ pc' = [t \in Threads |-> IF t = Main THEN "return" ELSE "joined"]
-    /\ UNCHANGED <<process, disk, ctx, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* main.c:183 return 0: exit(0) runs remove_partial and discard_work.
-MainReturn ==
-    /\ Live(Main) /\ pc[Main] = "return"
-    /\ pc' = [pc EXCEPT ![Main] = "partial"]
-    /\ ctx' = [ctx EXCEPT ![Main] = "exit0"]
-    /\ UNCHANGED <<process, disk, seen, hpc, ri, rp, records, mphase, errEarly>>
-
-\* Stutter once the process has ended.
-Done == proc # "running" /\ UNCHANGED vars
-
-MainStep ==
-    \/ MainStage \/ MainHandlers \/ MainCreate \/ MainCreateFails \/ MainComplete
-    \/ MainError \/ MainCheck \/ MainCheckFails \/ MainPublish \/ MainPublishAwaits \/ MainExitCheck
-    \/ MainSave \/ MainSaveFails \/ MainInstall \/ MainInstallFails
-    \/ MainIndex \/ MainIndexFails \/ MainDrop \/ MainRelease \/ MainRestore \/ MainRestoreFails
-    \/ MainRearm \/ MainFailed \/ MainJoin \/ MainReturn
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, signal, finished, disk, i, moves, phase>>
 
 ThreadStep(t) ==
-    \/ ExitPartial(t) \/ DiscardClaim(t) \/ DiscardUnlink(t) \/ DiscardRmdir(t) \/ DiscardEnd(t)
+    \/ ExitPartial(t) \/ ExitDiscard(t) \/ ExitEnd(t)
+    \/ RemoveUnlink(t) \/ RemoveRmdir(t)
 
-HandlerStep(t) ==
-    \/ HandlerTake(t) \/ HandlerAwait(t) \/ HandlerResume(t) \/ HandlerPass(t)
-    \/ HandlerUnlink(t) \/ HandlerRmdir(t) \/ HandlerRaise(t)
+------------------------------------------------------------------------------
+(* Main. *)
+
+\* run_outputs_stage: mkdtemp, then arm.
+MainStage ==
+    /\ At(Main, "stage")
+    /\ dir' = TRUE /\ armed' = TRUE
+    /\ Goto(Main, "start")
+    /\ UNCHANGED <<inputs, lock, removal, process, oldLoc, newLoc, i, moves, phase, early>>
+
+\* The interrupt thread at the end of run_outputs_stage, then the reader
+\* threads in sliding_window_open.
+MainStart ==
+    /\ At(Main, "start")
+    /\ pc' = [t \in Threads |-> CASE t = Main -> "write" [] t = Intr -> "wait" [] OTHER -> "run"]
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, disk, i, moves, phase, early>>
+
+\* window_writer_open creates the BGEN files and the VCF, and
+\* window_writer_close the index. Without the directory only MainError is left.
+MainCreate ==
+    /\ At(Main, "write") /\ (i \in new => dir /\ ~(i = 3 /\ finished))
+    /\ newLoc' = IF i \in new THEN [newLoc EXCEPT ![i] = "work"] ELSE newLoc
+    /\ IF i = 1 THEN Goto(Main, "close") /\ UNCHANGED i ELSE i' = i - 1 /\ UNCHANGED pc
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, dir, oldLoc, moves, phase, early>>
+
+\* bgen_files_complete.
+MainClose ==
+    /\ At(Main, "close")
+    /\ finished' = TRUE
+    /\ Goto(Main, "check")
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, signal, exiting, disk, i, moves, phase, early>>
+
+\* run_outputs_publish finds the work file of every output that existed.
+MainCheck ==
+    /\ At(Main, "check") /\ \A f \in existed \cap new : newLoc[f] = "work"
+    /\ Goto(Main, "publish")
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, disk, i, moves, phase, early>>
+
+MainError ==
+    /\ proc = "running" /\ pc[Main] \in {"start", "write", "close", "check"}
+    /\ UtilExit(Main)
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, signal, finished, disk, i, moves, phase>>
+
+\* The lock, then armed and util_exiting. Main stops for good when another
+\* thread is ending the process.
+MainPublish ==
+    /\ At(Main, "publish") /\ lock = Free
+    /\ IF armed /\ ~exiting
+       THEN lock' = Main /\ phase' = "publishing" /\ i' = 1 /\ Goto(Main, "save")
+       ELSE Goto(Main, "stopped") /\ UNCHANGED <<lock, phase, i>>
+    /\ UNCHANGED <<inputs, armed, removal, process, disk, moves, early>>
+
+\* replace_all: move each old file aside, then install the new one, except
+\* that the new index waits until the end.
+MainSave ==
+    /\ At(Main, "save") /\ (i \in existed => dir)
+    /\ IF i \in existed
+       THEN oldLoc' = [oldLoc EXCEPT ![i] = "backup"] /\ saved' = saved \cup {i}
+       ELSE UNCHANGED <<oldLoc, saved>>
+    /\ IF i = 1 THEN i' = 2 /\ UNCHANGED pc ELSE Goto(Main, "install") /\ UNCHANGED i
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, dir, newLoc, installed, stuck, phase, early>>
+
+MainInstall ==
+    /\ At(Main, "install") /\ (i \in new => newLoc[i] = "work")
+    /\ IF i \in new
+       THEN newLoc' = [newLoc EXCEPT ![i] = "dest"] /\ installed' = installed \cup {i}
+       ELSE UNCHANGED <<newLoc, installed>>
+    /\ IF i = 3 THEN Goto(Main, "index") /\ UNCHANGED i ELSE i' = i + 1 /\ Goto(Main, "save")
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, dir, oldLoc, saved, stuck, phase, early>>
+
+MainIndex ==
+    /\ At(Main, "index") /\ (1 \in new => newLoc[1] = "work")
+    /\ newLoc' = IF 1 \in new THEN [newLoc EXCEPT ![1] = "dest"] ELSE newLoc
+    /\ i' = 1 /\ Goto(Main, "drop")
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, dir, oldLoc, moves, phase, early>>
+
+MainRenameFails ==
+    /\ \/ At(Main, "save") /\ i \in existed
+       \/ At(Main, "install") /\ i \in new
+       \/ At(Main, "index") /\ 1 \in new
+    /\ i' = 3 /\ Goto(Main, "rollback")
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, disk, moves, phase, early>>
+
+\* remove_backups, then remove_work.
+MainDrop ==
+    /\ At(Main, "drop")
+    /\ oldLoc' = IF i \in saved THEN [oldLoc EXCEPT ![i] = "gone"] ELSE oldLoc
+    /\ IF i = 3
+       THEN armed' = FALSE /\ u' = 1 /\ pass' = 0 /\ Goto(Main, "unlink") /\ UNCHANGED i
+       ELSE i' = i + 1 /\ UNCHANGED <<armed, removal, pc>>
+    /\ UNCHANGED <<inputs, lock, process, dir, newLoc, moves, phase, early>>
+
+\* replace_all's rollback, from the last output back. It keeps the work files
+\* when an old file stayed in its backup.
+MainRestore ==
+    /\ At(Main, "rollback")
+    /\ \/ /\ oldLoc' = IF i \in saved THEN [oldLoc EXCEPT ![i] = "dest"] ELSE oldLoc
+          /\ newLoc' = [newLoc EXCEPT ![i] = IF @ = "dest" THEN "gone" ELSE @]
+          /\ UNCHANGED stuck
+       \/ /\ i \in saved \cup installed
+          /\ stuck' = stuck \cup {i}
+          /\ UNCHANGED <<oldLoc, newLoc>>
+    /\ IF i = 1
+       THEN /\ armed' = (stuck' \cap saved = {})
+            /\ lock' = Free /\ phase' = "failed" /\ Goto(Main, "failed") /\ UNCHANGED i
+       ELSE i' = i - 1 /\ UNCHANGED <<armed, lock, phase, pc>>
+    /\ UNCHANGED <<inputs, removal, process, dir, saved, installed, early>>
+
+\* run_outputs_publish reports the failed rename.
+MainFailed ==
+    /\ At(Main, "failed")
+    /\ UtilExit(Main)
+    /\ UNCHANGED <<inputs, lock, armed, removal, proc, signal, finished, disk, i, moves, phase>>
+
+\* sliding_window_close joins the reader threads, and main returns.
+MainJoin ==
+    /\ At(Main, "join") /\ \A o \in Others : pc[o] = "run"
+    /\ pc' = [t \in Threads |-> CASE t = Main -> "partial" [] t = Intr -> pc[t] [] OTHER -> "joined"]
+    /\ UNCHANGED <<inputs, lock, armed, removal, process, disk, i, moves, phase, early>>
+
+MainStep ==
+    \/ MainStage \/ MainStart \/ MainCreate \/ MainClose \/ MainCheck \/ MainError
+    \/ MainPublish \/ MainSave \/ MainInstall \/ MainIndex \/ MainRenameFails
+    \/ MainDrop \/ MainRestore \/ MainFailed \/ MainJoin
+
+\* The process ended: not a deadlock.
+Done == proc # "running" /\ UNCHANGED vars
 
 Next ==
     \/ MainStep
-    \/ \E t \in Threads : ThreadStep(t) \/ HandlerStep(t) \/ SignalArrive(t)
+    \/ \E t \in Threads : ThreadStep(t)
+    \/ InterruptTake \/ InterruptRaise
+    \/ SignalArrives
     \/ \E o \in Others : OtherExit(o)
     \/ Done
 
-Fairness ==
+Spec ==
+    /\ Init /\ [][Next]_vars
     /\ WF_vars(MainStep)
-    /\ \A t \in Threads : WF_vars(ThreadStep(t)) /\ WF_vars(HandlerStep(t))
+    /\ \A t \in Threads : WF_vars(ThreadStep(t))
+    /\ WF_vars(InterruptTake \/ InterruptRaise)
 
-Spec == Init /\ [][Next]_vars /\ Fairness
-
------------------------------------------------------------------------------
+------------------------------------------------------------------------------
 (* Checks. *)
 
-Ended == proc # "running"
-OldInPlace == \A f \in Existed : oldLoc[f] = "dest"
-
 TypeOK ==
-    /\ state \in States
-    /\ exiting \in BOOLEAN
+    /\ existed \subseteq Files /\ new \subseteq Files
+    /\ lock \in Threads \cup {Free}
+    /\ {armed, signal, exiting, finished, dir, early} \subseteq BOOLEAN
+    /\ u \in 1..3 /\ pass \in 0..3 /\ i \in Files
     /\ proc \in {"running", "exit0", "exit1", "signal"}
-    /\ handlers \in BOOLEAN
-    /\ pending \in 0..Signals
-    /\ finished \in BOOLEAN
-    /\ dir \in BOOLEAN
     /\ oldLoc \in [Files -> {"absent", "dest", "backup", "gone"}]
     /\ newLoc \in [Files -> {"none", "work", "dest", "gone"}]
-    /\ pc \in [Threads -> {"mkdtemp", "plan", "write", "close", "check", "cas", "excheck", "save",
-                           "install", "index", "drop", "release", "rollback", "failed", "failexit",
-                           "join", "return", "pubwait", "run", "joined", "paused", "partial",
-                           "dclaim", "dwait", "drm", "drmdir", "dend"}]
-    /\ ctx \in [Threads -> {"exit0", "exit1", "pub"}]
-    /\ seen \in [Threads -> States]
-    /\ hpc \in [Threads -> {"none", "cas", "rm", "rmdir", "raise", "hwait"}]
-    /\ ri \in [Threads -> Files]
-    /\ rp \in [Threads -> 0..N]
-    /\ i \in Files
-    /\ saved \subseteq Existed
-    /\ installed \subseteq (Files \ {1})
-    /\ restoreFailed \subseteq saved
-    /\ mdest \in [Files -> {"old", "new", "none"}]
-    /\ mphase \in {"stage", "pre", "pub", "post", "failed"}
-    /\ errEarly \in BOOLEAN
+    /\ pc \in [Threads -> {"none", "stage", "start", "write", "close", "check", "publish", "stopped",
+                           "save", "install", "index", "drop", "rollback", "failed", "join",
+                           "run", "joined", "paused", "partial", "discard", "end",
+                           "wait", "raise", "unlink", "rmdir"}]
+    /\ saved \subseteq existed /\ installed \subseteq new /\ stuck \subseteq saved \cup installed
+    /\ phase \in {"before", "publishing", "done", "failed"}
 
-\* One of a handler, exit() and publication's :390 call removes the work files.
-Removing(t) == pc[t] \in {"drm", "drmdir"}
-HRemoving(t) == hpc[t] \in {"rm", "rmdir"}
-OneCleanup ==
-    /\ \A t, u \in Threads : Removing(t) /\ Removing(u) => t = u
-    /\ \A t, u \in Threads : HRemoving(t) /\ HRemoving(u) => t = u
-    /\ ~((\E t \in Threads : Removing(t)) /\ (\E t \in Threads : HRemoving(t)))
+Ended == proc # "running"
+OldInPlace == /\ \A f \in Files : oldLoc[f] = IF f \in existed THEN "dest" ELSE "absent"
+              /\ \A f \in Files : newLoc[f] # "dest"
 
-\* docs/usage.md:73 "An error before publication leaves the old files in place."
-ErrorKeepsOld == Ended /\ errEarly => OldInPlace
+\* Every step that publishes or removes a file runs under the lock.
+Exclusive ==
+    \A t \in Threads :
+        pc[t] \in {"save", "install", "index", "drop", "rollback", "unlink", "rmdir", "raise"} => lock = t
 
-\* docs/usage.md:75 "SIGHUP, SIGINT or SIGTERM before publication removes the
-\* private directory and leaves the old files in place."
-SignalCleans == proc = "signal" /\ mphase \in {"stage", "pre"} => ~dir /\ OldInPlace
+\* docs/usage.md: an error or a signal before publication removes the private
+\* directory and leaves the old files in place. An error that another thread
+\* reported before publication started stops it.
+EndBeforePublication == Ended /\ (phase = "before" \/ early) => ~dir /\ OldInPlace
 
-\* docs/usage.md:75 "An interrupted publication leaves the new files it had not
-\* installed and the old files it had set aside in that directory."
-InterruptKeeps ==
-    proc = "signal" /\ mphase = "pub" =>
-        \A f \in Files : /\ HasNew(f) /\ f \notin installed => newLoc[f] = "work"
-                         /\ f \in saved => oldLoc[f] \in {"backup", "dest"}
+\* docs/usage.md: a signal or an error on another thread waits for a
+\* publication that has started.
+PublicationFinishes == Ended => phase # "publishing"
 
-\* docs/usage.md:73 "A failed restoration ... keeps the new files it had not
-\* installed beside it": a new output is never gone while its old file sits in
-\* a backup.
-NewNotLost == Ended => \A f \in Files : HasNew(f) /\ oldLoc[f] = "backup" => newLoc[f] \in {"work", "dest"}
-
-\* run_outputs.c:143-144 "Only private files may be removed on exit." Each
-\* destination holds what main's own renames and rollback left there.
-Dest(f) == CASE oldLoc[f] = "dest" -> "old" [] newLoc[f] = "dest" -> "new" [] OTHER -> "none"
-OnlyPrivateRemoved == Ended => \A f \in Files : Dest(f) = mdest[f]
-
-\* run_outputs.c:144 "Backups survive a failed rollback."
-BackupsSurvive == Ended => \A f \in restoreFailed : oldLoc[f] = "backup"
-
-\* An error before publication also removes the private directory, unless a
-\* signal ended the process first.
-ErrorRemovesDir == Ended /\ errEarly /\ proc # "signal" => ~dir
-
-\* A successful run leaves the new files at their destinations and neither
-\* backups nor the private directory.
 SuccessPublishes ==
-    proc = "exit0" => /\ ~dir
-                      /\ \A f \in Files : HasNew(f) => newLoc[f] = "dest"
-                      /\ \A f \in Files : oldLoc[f] \in {"absent", "gone"}
+    Ended /\ phase = "done" => /\ ~dir
+                               /\ \A f \in new : newLoc[f] = "dest"
+                               /\ \A f \in Files : oldLoc[f] \in {"absent", "gone"}
 
-\* docs/usage.md:73 "If a rename fails it attempts to restore the old files":
-\* with every restoration done, each destination holds what it held before.
-RollbackRestores ==
-    Ended /\ mphase = "failed" /\ restoreFailed = {} =>
-        \A f \in Files : Dest(f) = IF f \in Existed THEN "old" ELSE "none"
+\* docs/usage.md: "If a rename fails it attempts to restore the old files."
+RollbackRestores == Ended /\ phase = "failed" /\ stuck = {} => ~dir /\ OldInPlace
 
-\* exit() never ends the process while a handler removes the work files or
-\* main holds CLAIMING.
-ExitEndsCleanly == proc \in {"exit0", "exit1"} => state \notin {DISCARDING, CLAIMING}
+\* docs/usage.md: a failed restoration keeps the backup, and the new file it
+\* had not installed beside it.
+FailedRestorationKeeps ==
+    Ended => \A f \in stuck \cap saved :
+                 oldLoc[f] = "backup" /\ (f \in new => newLoc[f] \in {"work", "dest"})
 
-\* The process always ends: no thread waits forever with nothing left to end it.
 Terminates == <>Ended
 
-\* States the properties depend on, for the matrix's reach checks.
-HandlerParked == \E t \in Threads : hpc[t] = "hwait"
-ExitParked == \E t \in Threads : pc[t] = "dwait"
-\* :362 found NONE: exit() on another thread already removed the work files.
-PublishFindsNone == pc[Main] = "pubwait" /\ seen[Main] = NONE /\ state = NONE
-PublishFindsDiscarding == pc[Main] = "pubwait" /\ seen[Main] = DISCARDING
-\* A handler polls while exit() on another thread removes the work files.
-HandlerWaitsForExit == \E t, u \in Threads : t # u /\ hpc[u] = "hwait" /\ ctx[t] # "pub" /\ Removing(t)
-\* rmdir found the directory not empty and remove_work made another pass.
-RemoveRetries == \E t \in Threads : rp[t] > 0
-\* main claimed publication after another thread entered util_exit, moved nothing and gave the files back.
-PublishBacksOff == pc[Main] = "pubwait" /\ seen[Main] = CLAIMING
-\* exit() on another thread polls while main holds CLAIMING.
-ExitWaitsForClaim == \E t \in Threads : pc[t] = "dclaim" /\ state = CLAIMING
-\* A handler polls while main holds CLAIMING.
-HandlerWaitsForClaim == \E t \in Threads : hpc[t] = "hwait" /\ state = CLAIMING
-\* exit() on another thread ended the process during publication and left the work files.
-ExitLeavesPublication == proc = "exit1" /\ mphase = "pub" /\ \E f \in Files : newLoc[f] = "work"
-RollbackKeepsBackup == restoreFailed # {}
-RollbackRearms == pc[Main] = "failexit" /\ state = ARMED
-SignalDuringPublication == proc = "signal" /\ mphase = "pub"
+\* States the checks depend on, which some run must reach.
+SignalBeforeThread == signal /\ pc[Intr] = "none"
+SignalWaitsForPublication == signal /\ pc[Intr] = "wait" /\ phase = "publishing"
+ExitWaitsForPublication == phase = "publishing" /\ \E o \in Others : pc[o] = "discard"
+RemoveRetries == pass > 0
+PublishFindsExiting == pc[Main] = "stopped" /\ armed
+PublishFindsRemoved == pc[Main] = "stopped" /\ ~armed
+RollbackKeepsBackup == phase = "failed" /\ stuck \cap saved # {}
+RollbackStaysArmed == phase = "failed" /\ armed
+SignalAfterPublication == proc = "signal" /\ phase = "done"
+\* The output is complete, and main returned before await_interrupt got the lock.
+ExitBeforeSignal == proc = "exit0" /\ signal
 CleanExit == proc = "exit0"
 =============================================================================

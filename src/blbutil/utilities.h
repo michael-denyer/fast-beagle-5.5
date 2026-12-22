@@ -30,6 +30,9 @@ void util_exit_log(FILE *log);
 /* fast-beagle only: whether some thread has passed util_exit's report check
  * and will end the process. */
 bool util_exiting(void);
+/* fast-beagle only: makes later util_exit calls block without reporting, for a
+ * caller that ends the process itself. */
+void util_exit_silence(void);
 /* fast-beagle only: runs fn(arg) and returns NULL, or, if fn calls util_exit on
  * this thread, returns that call's message (the caller frees it) instead of
  * exiting. Memory that fn allocated before the call is not freed. Readers that
