@@ -1,7 +1,8 @@
 /*
  * Copyright (C) 2014-2021 Brian L. Browning
  * Ported to C from Beagle 5.5 (27Feb25) phase/PbwtIbsData.java, with the
- * batch PBWT loop that PbwtPhaseIbs and LowFreqPbwtPhaseIbs share; modified 2026.
+ * batch PBWT loop and the neighbour search that PbwtPhaseIbs and
+ * LowFreqPbwtPhaseIbs share; modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
@@ -102,4 +103,36 @@ void pbwt_batch_free(pbwt_batch *b) {
     free(b->seq);
     free(b->d);
     free(b->a);
+}
+
+hap_interval pbwt_scan_interval(const int *d, int i, int step, int limit, bool bwd) {
+    int u = i, v = i + 1;
+    int left = d[u], right = d[v];
+    if (bwd) {
+        while (v - u < limit && (step <= left || step <= right)) {
+            if (left <= right) right = min_int(d[++v], right);
+            else left = min_int(d[--u], left);
+        }
+    } else {
+        while (v - u < limit && (left <= step || right <= step)) {
+            if (right <= left) right = max_int(d[++v], right);
+            else left = max_int(d[--u], left);
+        }
+    }
+    return (hap_interval){u, v};
+}
+
+int pbwt_select_hap(const fixed_phase_data *fpd, int step, const int *a, int i, int u, int v, jrandom *r) {
+    int n = v - u;
+    if (n <= 1) return -1;
+    int m_start = steps_start(&fpd->stage1_steps, step);
+    int m_incl_end = fpd->stage1_steps.ends[step] - 1;
+    int index = u + jrandom_next_int_bound(r, n);
+    for (int j = 0; j < n; ++j, ++index) {
+        if (index == v) index = u;
+        if (index != i && !ibs2_are_ibs2(&fpd->stage1_ibs2, a[i] >> 1, a[index] >> 1, m_start, m_incl_end)) {
+            return a[index];
+        }
+    }
+    return -1;
 }

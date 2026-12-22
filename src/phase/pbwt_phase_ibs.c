@@ -26,50 +26,6 @@ static int min_int(int a, int b) {
     return a < b ? a : b;
 }
 
-static int max_int(int a, int b) {
-    return a > b ? a : b;
-}
-
-/* Scanning a[u..v) cyclically from a random start, the first haplotype
- * outside a[i]'s sample and not IBS2 with it, or -1. */
-static int select_hap(const pbwt_phase_ibs *pi, int step, const int *a, int i, int u, int v, jrandom *r) {
-    int n = v - u;
-    if (n <= 1) return -1;
-    const fixed_phase_data *fpd = pi->pd->fpd;
-    int m_start = steps_start(&fpd->stage1_steps, step);
-    int m_incl_end = fpd->stage1_steps.ends[step] - 1;
-    int index = u + jrandom_next_int_bound(r, n);
-    for (int j = 0; j < n; ++j, ++index) {
-        if (index == v) index = u;
-        if (index != i && !ibs2_are_ibs2(&fpd->stage1_ibs2, a[i] >> 1, a[index] >> 1, m_start, m_incl_end)) {
-            return a[index];
-        }
-    }
-    return -1;
-}
-
-typedef struct {
-    int u, v;   /* [u, v) in PBWT order */
-} hap_interval;
-
-/* Beagle's one-edge-at-a-time search. */
-static hap_interval scan_interval(const int *d, int i, int step, int limit, bool bwd) {
-    int u = i, v = i + 1;
-    int left = d[u], right = d[v];
-    if (bwd) {
-        while (v - u < limit && (step <= left || step <= right)) {
-            if (left <= right) right = min_int(d[++v], right);
-            else left = min_int(d[--u], left);
-        }
-    } else {
-        while (v - u < limit && (left <= step || right <= step)) {
-            if (right <= left) right = max_int(d[++v], right);
-            else left = max_int(d[--u], left);
-        }
-    }
-    return (hap_interval){u, v};
-}
-
 typedef struct {
     int left, right;   /* distances to the first strictly worse edges */
 } edge_jumps;
@@ -124,8 +80,8 @@ static void ibs_haps(const pbwt_phase_ibs *pi, const pbwt_batch *pb, edge_jumps 
     for (int i = 0; i < n; ++i) {
         if (a[i] >= pi->n_targ_haps) continue;
         hap_interval s = jumps ? jump_interval(d, i, step, pi->n_candidates, pb->bwd, jumps)
-                               : scan_interval(d, i, step, pi->n_candidates, pb->bwd);
-        row[(a[i] >> 1) * stride].hap[a[i] & 1] = select_hap(pi, step, a, i, s.u, s.v, &r);
+                               : pbwt_scan_interval(d, i, step, pi->n_candidates, pb->bwd);
+        row[(a[i] >> 1) * stride].hap[a[i] & 1] = pbwt_select_hap(pi->pd->fpd, step, a, i, s.u, s.v, &r);
     }
 }
 

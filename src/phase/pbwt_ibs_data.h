@@ -50,4 +50,16 @@ void pbwt_batch_init(pbwt_batch *b, const pbwt_ibs_data *data, const coded_steps
 bool pbwt_batch_next(pbwt_batch *b);
 void pbwt_batch_free(pbwt_batch *b);
 
+typedef struct {
+    int u, v;   /* [u, v) in PBWT order */
+} hap_interval;
+
+/* Beagle's one-edge-at-a-time search outward from position i, at most limit
+ * wide, while either edge's match still covers step. The matches at d[0] and
+ * d[n_haps] must not cover step, so the search stops there. */
+hap_interval pbwt_scan_interval(const int *d, int i, int step, int limit, bool bwd);
+/* Scanning a[u..v) cyclically from a random start, the first haplotype
+ * outside a[i]'s sample and not IBS2 with it at step, or -1. */
+int pbwt_select_hap(const fixed_phase_data *fpd, int step, const int *a, int i, int u, int v, jrandom *r);
+
 #endif

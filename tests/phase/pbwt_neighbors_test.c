@@ -1,5 +1,5 @@
-/* Compare the actual intervals before select_hap can hide a difference.
- * Include the implementation to exercise both private searches directly. */
+/* Compare the actual intervals before pbwt_select_hap can hide a difference.
+ * Include the implementation to exercise the private jump search directly. */
 #include "phase/pbwt_phase_ibs.c"
 
 enum { N = 128, STEP = 2 };
@@ -10,7 +10,7 @@ static void check(int *d, int n, bool bwd) {
     build_jumps(d, n, bwd, jumps);
     for (int i = 0; i < n; ++i) {
         for (int limit = 1; limit <= n; ++limit) {
-            hap_interval want = scan_interval(d, i, STEP, limit, bwd);
+            hap_interval want = pbwt_scan_interval(d, i, STEP, limit, bwd);
             hap_interval got = jump_interval(d, i, STEP, limit, bwd, jumps);
             if (got.u != want.u || got.v != want.v) {
                 fprintf(stderr, "FAIL bwd=%d n=%d i=%d limit=%d: [%d,%d), want [%d,%d)\n",
