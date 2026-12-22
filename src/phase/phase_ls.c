@@ -111,8 +111,8 @@ static void get_param_est(param_estimates *pe, const pbwt_phase_ibs *ibs, jrando
     free(samples);
 }
 
-static void update_parameters(const pbwt_phase_ibs *ibs, jrandom *r) {
-    phase_data *pd = ibs->pd;
+/* pd is the model that ibs reads. */
+static void update_parameters(phase_data *pd, const pbwt_phase_ibs *ibs, jrandom *r) {
     param_estimates pe;
     param_estimates_init(&pe);
     get_param_est(&pe, ibs, r);
@@ -125,12 +125,11 @@ static void update_parameters(const pbwt_phase_ibs *ibs, jrandom *r) {
     param_estimates_free(&pe);
 }
 
-static void initialize_parameters(const pbwt_phase_ibs *ibs, jrandom *r) {
-    phase_data *pd = ibs->pd;
+static void initialize_parameters(phase_data *pd, const pbwt_phase_ibs *ibs, jrandom *r) {
     float prev_rec_int = pd->recomb_intensity;
     int max_initial_its = 15;
     for (int j = 0; j < max_initial_its; ++j) {
-        update_parameters(ibs, r);
+        update_parameters(pd, ibs, r);
         float rec_int = pd->recomb_intensity;
         if (fabsf(rec_int - prev_rec_int) <= 0.1 * prev_rec_int) break;
         prev_rec_int = rec_int;
@@ -149,9 +148,9 @@ static void baum_task(void *worker, int pair) {
     phase_baum2_phase_pair(&bw->baum[0], sample0, &bw->baum[1], sample1, &bw->rate);
 }
 
-void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
+void phase_ls_run_stage1(phase_data *pd, est_phase *est, swap_rate *rate) {
     phase_snapshot snapshot;
-    phase_snapshot_init(&snapshot, pd);
+    phase_snapshot_init(&snapshot, pd->fpd, est);
     coded_steps cs;
     coded_steps_init(&cs, &snapshot, pd);
     pbwt_phase_ibs ibs;
@@ -160,8 +159,8 @@ void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
     if (pd->par->em) {
         jrandom r;
         jrandom_init(&r, phase_data_seed(pd));
-        if (pd->it == 0) initialize_parameters(&ibs, &r);
-        else if (pd->it < pd->par->burnin) update_parameters(&ibs, &r);
+        if (pd->it == 0) initialize_parameters(pd, &ibs, &r);
+        else if (pd->it < pd->par->burnin) update_parameters(pd, &ibs, &r);
     }
     /* Each sample is phased only against the haplotypes copied at the start
      * of the iteration, so the threads can take pairs of samples in any
@@ -170,8 +169,8 @@ void phase_ls_run_stage1(phase_data *pd, swap_rate *rate) {
     int n_threads = parallel_threads(pd->par->nthreads, n_pairs);
     baum_worker *workers = util_malloc((size_t)n_threads * sizeof *workers);
     for (int t = 0; t < n_threads; ++t) {
-        phase_baum2_init(&workers[t].baum[0], &ibs);
-        phase_baum2_init(&workers[t].baum[1], &ibs);
+        phase_baum2_init(&workers[t].baum[0], &ibs, est);
+        phase_baum2_init(&workers[t].baum[1], &ibs, est);
         workers[t].rate = (swap_rate){0, 0};
     }
     parallel_for(n_threads, n_pairs, workers, sizeof *workers, baum_task);

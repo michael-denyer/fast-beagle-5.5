@@ -98,8 +98,7 @@ step_view coded_steps_at(const coded_steps *cs, int step, int *scratch) {
     return (step_view){row->n_seq, scratch};
 }
 
-void phase_snapshot_init(phase_snapshot *snapshot, const phase_data *pd) {
-    const fixed_phase_data *fpd = pd->fpd;
+void phase_snapshot_init(phase_snapshot *snapshot, const fixed_phase_data *fpd, const est_phase *est) {
     int n_targ_haps = fpd_n_targ_haps(fpd);
     snapshot->n_haps = n_targ_haps + fpd->n_ref_haps;
     snapshot->haps = util_malloc((size_t)snapshot->n_haps * sizeof *snapshot->haps);
@@ -108,11 +107,11 @@ void phase_snapshot_init(phase_snapshot *snapshot, const phase_data *pd) {
     size_t n_words = ((size_t)fpd->stage1_hap_bits[fpd->n_stage1] + 63) >> 6;
     size_t n_bytes = n_words * sizeof(uint64_t);
     snapshot->targ_bits = util_malloc((size_t)n_targ_haps * n_bytes);
-    for (int s = 0; s < pd->n_samples; ++s) {
+    for (int s = 0; s < est->n_samples; ++s) {
         uint64_t *h1 = snapshot->targ_bits + (size_t)(s << 1) * n_words;
         uint64_t *h2 = h1 + n_words;
-        memcpy(h1, pd->phase[s].hap1, n_bytes);
-        memcpy(h2, pd->phase[s].hap2, n_bytes);
+        memcpy(h1, est->samples[s].hap1, n_bytes);
+        memcpy(h2, est->samples[s].hap2, n_bytes);
         snapshot->haps[s << 1] = h1;
         snapshot->haps[(s << 1) | 1] = h2;
     }

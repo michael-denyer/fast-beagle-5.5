@@ -23,7 +23,7 @@ typedef struct {
     uint64_t *targ_bits;
 } phase_snapshot;
 
-void phase_snapshot_init(phase_snapshot *snapshot, const phase_data *pd);
+void phase_snapshot_init(phase_snapshot *snapshot, const fixed_phase_data *fpd, const est_phase *est);
 void phase_snapshot_free(phase_snapshot *snapshot);
 
 /* Search-only codes. Sequences are numbered in order of first appearance

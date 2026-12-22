@@ -29,7 +29,8 @@ typedef struct {
  * and imputes missing genotypes and masked heterozygotes. The model
  * parameters are fixed when it is created. */
 typedef struct {
-    phase_data *pd;
+    const phase_data *pd;
+    est_phase *est;
     bool burnin;
     float lr_threshold;
     bool mask_trailing_hets;
@@ -56,8 +57,8 @@ typedef struct {
     int n_swaps;
 } phase_baum2;
 
-/* new PhaseBaum2(phaseIbs) */
-void phase_baum2_init(phase_baum2 *pb, const pbwt_phase_ibs *ibs);
+/* new PhaseBaum2(phaseIbs): est is the phase that phase_baum2_phase_pair updates. */
+void phase_baum2_init(phase_baum2 *pb, const pbwt_phase_ibs *ibs, est_phase *est);
 /* PhaseBaum2.phase(sample) for sample0 with pb0 and, unless sample1 is -1,
  * for sample1 with pb1: updates each sample's SamplePhase and adds its swaps
  * to rate. pb0 and pb1 must be different objects. */

@@ -14,8 +14,7 @@
 
 #include "blbutil/utilities.h"
 
-void marker_cluster_init(marker_cluster *mc, const phase_data *pd, int sample) {
-    sample_phase *sp = &pd->phase[sample];
+void marker_cluster_init(marker_cluster *mc, sample_phase *sp, const float *p_recomb) {
     int n = sp->n_clusters;
     mc->sp = sp;
     mc->n_clusters = n;
@@ -32,7 +31,7 @@ void marker_cluster_init(marker_cluster *mc, const phase_data *pd, int sample) {
     for (int c = 1; c < n; ++c) {
         int end = mc->ends[c];
         float p_no_recomb = 1.0f;
-        for (int k = start; k < end; ++k) p_no_recomb *= (1.0f - pd->p_recomb[k]);
+        for (int k = start; k < end; ++k) p_no_recomb *= (1.0f - p_recomb[k]);
         mc->p_recomb[c] = 1.0f - p_no_recomb;
         start = end;
     }

@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2014-2021 Brian L. Browning
- * Ported to C from Beagle 5.5 (27Feb25) phase/SamplePhase.java; modified 2026.
+ * Ported to C from Beagle 5.5 (27Feb25) phase/SamplePhase.java and
+ * phase/EstPhase.java; modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
@@ -106,6 +107,12 @@ void sample_phase_free(sample_phase *sp) {
     free(sp->hap2);
     free(sp->clust_size);
     free(sp->clust_type);
+}
+
+void est_phase_free(est_phase *est) {
+    if (est == NULL) return;
+    for (int s = 0; s < est->n_samples; ++s) sample_phase_free(&est->samples[s]);
+    free(est);
 }
 
 void sample_phase_set_allele1(sample_phase *sp, int m, int allele) {

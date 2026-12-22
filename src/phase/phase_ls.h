@@ -16,7 +16,8 @@
 /* PhaseLS.runStage1: the IBS neighbour search, then with em=true the
  * parameter estimates (repeated up to 15 times at iteration 0 until the
  * recombination intensity settles, once per later burn-in iteration), then
- * each sample's phasing. Adds the iteration's swaps to rate. */
-void phase_ls_run_stage1(phase_data *pd, swap_rate *rate);
+ * each sample's phasing. Adds the iteration's swaps to rate. Only
+ * this stage changes est. */
+void phase_ls_run_stage1(phase_data *pd, est_phase *est, swap_rate *rate);
 
 #endif

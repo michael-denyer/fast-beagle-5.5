@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2014-2021 Brian L. Browning
- * Ported to C from Beagle 5.5 (27Feb25) phase/PhaseData.java,
- * phase/EstPhase.java and vcf/MarkerMap.java pRecomb; modified 2026.
+ * Ported to C from Beagle 5.5 (27Feb25) phase/PhaseData.java and
+ * vcf/MarkerMap.java pRecomb; modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
@@ -21,7 +21,6 @@
 #include "blbutil/utilities.h"
 #include "jcompat/jmath.h"
 #include "jcompat/jnum.h"
-#include "phase/pbwt_phaser.h"
 
 /* PhaseData.lrThreshold: infinite during burn-in, then falling
  * geometrically from initial-lr to 1 at the last iteration. */
@@ -44,11 +43,10 @@ static float *p_recomb(const marker_map *map, float recomb_intensity) {
 }
 
 /* Each target sample's haplotypes and clusters as type:size. */
-static void trace_samples(const phase_data *pd, const char *seam) {
-    const fixed_phase_data *fpd = pd->fpd;
+static void trace_samples(const fixed_phase_data *fpd, const est_phase *est, const char *seam) {
     kstring_t s = {0, 0, NULL};
-    for (int j = 0; j < pd->n_samples; ++j) {
-        const sample_phase *sp = &pd->phase[j];
+    for (int j = 0; j < est->n_samples; ++j) {
+        const sample_phase *sp = &est->samples[j];
         s.l = 0;
         ksprintf(&s, "sample\t%d\t", sp->sample);
         for (int m = 0; m < fpd->n_stage1; ++m) {
@@ -68,7 +66,7 @@ static void trace_samples(const phase_data *pd, const char *seam) {
     free(s.s);
 }
 
-static void trace(const phase_data *pd) {
+void phase_data_trace_init(const phase_data *pd, const est_phase *est) {
     const fixed_phase_data *fpd = pd->fpd;
     trace_line("T3b1", "pd\t%" PRId64 "\t%" PRIx32 "\t%" PRIx32 "\t%" PRIx32, pd->seed,
             jnum_float_bits(pd->recomb_intensity), jnum_float_bits(pd->p_mismatch), jnum_float_bits(pd->lr_threshold));
@@ -80,33 +78,29 @@ static void trace(const phase_data *pd) {
     }
     trace_line("T3b1", "%s", s.s);
     free(s.s);
-    trace_samples(pd, "T3b1");
+    trace_samples(fpd, est, "T3b1");
 }
 
-void phase_data_trace_iteration(const phase_data *pd, double swap_rate) {
+void phase_data_trace_iteration(const phase_data *pd, const est_phase *est, double swap_rate) {
     uint64_t bits;
     memcpy(&bits, &swap_rate, sizeof bits);
     trace_line("T3b", "it\t%d\t%" PRIx64 "\t%" PRIx32, pd->it, bits, jnum_float_bits(pd->lr_threshold));
-    trace_samples(pd, "T3b");
+    trace_samples(pd->fpd, est, "T3b");
 }
 
 void phase_data_init(phase_data *pd, const fixed_phase_data *fpd, const par *p, int64_t seed) {
     pd->fpd = fpd;
     pd->par = p;
     pd->n_samples = fpd_n_targ_haps(fpd) >> 1;
-    pd->phase = pbwt_phaser_init_phase(fpd, p->nthreads, seed);
     pd->seed = seed;
     pd->it = 0;
     pd->lr_threshold = lr_threshold(p, pd->it);
     pd->recomb_intensity = 0.04f * p->ne / (float)fpd->n_haps;
     pd->p_recomb = p_recomb(&fpd->stage1_map, pd->recomb_intensity);
     pd->p_mismatch = par_li_stephens_p_mismatch(fpd->n_haps);
-    if (trace_on()) trace(pd);
 }
 
 void phase_data_free(phase_data *pd) {
-    for (int s = 0; s < pd->n_samples; ++s) sample_phase_free(&pd->phase[s]);
-    free(pd->phase);
     free(pd->p_recomb);
 }
 
