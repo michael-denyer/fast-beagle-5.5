@@ -104,21 +104,8 @@ step core make-phase python3 tests/check_make_phase.py
 step core lock-exit python3 tests/check_lock_exit.py
 step full cases cases python3 tests/check_cases.py
 step full core jcompat make check-jcompat
-step core tracker make check-tracker
+step core unit make -k check-unit
 step core tracker-model make check-tracker-model TRACKER_MODEL_ARGS="$model_args"
-step core oom make check-oom
-step core interval make check-interval
-step core markers make check-markers
-step core line-reader make check-line-reader
-step core block-reader make check-block-reader
-step core gt-rec make check-gt-rec
-step core sliding-window make check-sliding-window
-step core snv-perms make check-snv-perms
-step core hmm-updater make check-hmm-updater
-step core state-probs make check-state-probs
-step core pbwt-neighbors make check-pbwt-neighbors
-step core pbwt-storage make check-pbwt-storage
-step core security make check-security check-security-refusals
 step full java-jar oracle-jar tests/check-oracle.sh java -ea -jar data/beagle.27Feb25.75f.jar
 step full java-jar failures-jar tests/check-failures.sh java -ea -jar data/beagle.27Feb25.75f.jar
 step full java-jar log-jar tests/check-log.sh java -ea -jar data/beagle.27Feb25.75f.jar
@@ -133,10 +120,8 @@ step core failures-c tests/check-failures.sh build/beagle
 step core output-failures python3 tests/check_output_failures.py build/beagle
 step core log-c tests/check-log.sh build/beagle
 step core piece-size make check-piece-size
-step core bgen-unit make check-bgen-unit
 step core records make check-records
 step core bgen-files make check-bgen-files
-step core vcf-index make check-vcf-index
 step core tbi make check-tbi
 step bgen bgen env BGEN_ORACLE="$bgen_oracle" tests/check-bgen.sh
 # shellcheck disable=SC2086  # the seam list splits into arguments
