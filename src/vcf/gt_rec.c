@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "blbutil/bit_array.h"
 #include "blbutil/int_list.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jarrays.h"
@@ -75,24 +76,18 @@ void gt_rec_parse(gt_rec *rec, const char *line, size_t len, const vcf_header *h
         }
     } else {
         rec->kind = GT_BIT_ARRAY;
-        rec->bits_per_allele = marker_bits_per_allele(&rec->marker);
-        size_t n_bits = (size_t)rec->n_haps * (size_t)rec->bits_per_allele;
-        rec->allele_bits = util_malloc(((n_bits + 63) / 64) * sizeof(uint64_t));
-        memset(rec->allele_bits, 0, ((n_bits + 63) / 64) * sizeof(uint64_t));
-        rec->missing_bits = util_malloc(((size_t)smp->n + 63) / 64 * sizeof(uint64_t));
-        memset(rec->missing_bits, 0, ((size_t)smp->n + 63) / 64 * sizeof(uint64_t));
+        int bpa = rec->bits_per_allele = marker_bits_per_allele(&rec->marker);
+        rec->allele_bits = bit_array_new((size_t)rec->n_haps * (size_t)bpa);
+        rec->missing_bits = bit_array_new((size_t)smp->n);
         for (int a = 0; a < n_alleles; ++a) {
             for (int j = 0; j < lists[a].n; ++j) {
-                size_t index = (size_t)lists[a].v[j] * (size_t)rec->bits_per_allele;
-                for (int k = 0; k < rec->bits_per_allele; ++k, ++index) {
-                    if ((a >> k) & 1) rec->allele_bits[index >> 6] |= 1ULL << (index & 63);
+                for (int k = 0; k < bpa; ++k) {
+                    if ((a >> k) & 1) bit_array_set(rec->allele_bits, (size_t)lists[a].v[j] * (size_t)bpa + (size_t)k);
                 }
             }
             free(lists[a].v);
         }
-        for (int j = 0; j < missing.n; ++j) {
-            rec->missing_bits[missing.v[j] >> 6] |= 1ULL << (missing.v[j] & 63);
-        }
+        for (int j = 0; j < missing.n; ++j) bit_array_set(rec->missing_bits, (size_t)missing.v[j]);
     }
     free(lists);
 }
@@ -125,14 +120,8 @@ void gt_rec_release(gt_rec *rec) {
 int gt_rec_get(const gt_rec *rec, int hap) {
     if (hap < 0 || hap >= rec->n_haps) util_exit("java.lang.IndexOutOfBoundsException: %d", hap);
     if (rec->kind == GT_BIT_ARRAY) {
-        int s = hap >> 1;
-        if ((rec->missing_bits[s >> 6] >> (s & 63)) & 1) return -1;
-        size_t index = (size_t)hap * (size_t)rec->bits_per_allele;
-        int allele = 0;
-        for (int k = 0; k < rec->bits_per_allele; ++k, ++index) {
-            if ((rec->allele_bits[index >> 6] >> (index & 63)) & 1) allele |= 1 << k;
-        }
-        return allele;
+        if (bit_array_get(rec->missing_bits, (size_t)(hap >> 1))) return -1;
+        return allele_bits_get(rec->allele_bits, hap, rec->bits_per_allele);
     }
     for (int a = 0; a < marker_n_alleles(&rec->marker); ++a) {
         if (a != rec->major_allele && jarrays_search_int(rec->hap_lists[a], 0, rec->hap_list_len[a], hap) >= 0) return a;
