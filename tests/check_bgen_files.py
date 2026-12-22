@@ -18,7 +18,7 @@ class BgenFiles(unittest.TestCase):
             # The run writes through a link in place, as it does the files it creates.
             sample = Path(str(prefix) + ".sample")
             sample.symlink_to("linked")
-            (Path(tmp) / "linked").write_text("untouched sample\n")
+            sample.write_text("untouched sample\n")
             proc = subprocess.run(
                 [str(FIXTURE), mode, str(prefix)], capture_output=True, text=True, timeout=30, check=False
             )

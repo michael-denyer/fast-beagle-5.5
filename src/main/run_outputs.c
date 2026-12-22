@@ -45,7 +45,8 @@ static bool in_bgen_group(run_output_file file) {
 
 static bool enabled(const par *p, run_output_file file) {
     if (file == RUN_OUTPUT_TBI) return p->tbi;
-    return !in_bgen_group(file) || p->bgen != BGEN_NONE;
+    if (in_bgen_group(file)) return p->bgen != BGEN_NONE;
+    return true;
 }
 
 static char *destination(const par *p, run_output_file file) {
@@ -382,8 +383,8 @@ void run_outputs_publish(run_outputs *out) {
 static int create_bgen(const char *path, run_output_file file) {
     int fd = -1;
     pthread_mutex_lock(&cleanup.lock);
-    errno = ECANCELED;
     if (cleanup.armed) fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    else errno = ECANCELED;
     if (fd >= 0) cleanup.work[file] = path;
     pthread_mutex_unlock(&cleanup.lock);
     return fd;
