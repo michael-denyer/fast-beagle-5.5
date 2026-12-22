@@ -90,6 +90,10 @@ bool util_exiting(void) {
     return atomic_load(&exiting);
 }
 
+void util_exit_silence(void) {
+    atomic_store(&exiting, true);
+}
+
 void util_oom(void) {
     try_depth = 0;
     util_exit("ERROR: out of memory");
