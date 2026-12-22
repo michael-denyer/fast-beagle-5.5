@@ -9,7 +9,7 @@
 (* full. The reader and parser return after the sentinel or when          *)
 (* block_reader_close sets stop; the consumer's wait has no stop escape.   *)
 (* Each step below is one critical section under the mutex, or the        *)
-(* unlocked read_lines or parse_batch. All three threads wait on the one   *)
+(* unlocked read_lines or line_batch_parse. All threads wait on the one    *)
 (* condition variable changed: a thread with pc "wait" is in its wait set, *)
 (* and only a broadcast (Wake) or a spurious wakeup takes it out, so a     *)
 (* lost wakeup shows up as a liveness violation.                           *)
@@ -119,7 +119,7 @@ ParserCheck ==
             /\ ppc' = "parse"
     /\ UNCHANGED <<freeS, fullQ, content, nextBatch, stop, rpc, rslot, cpc, cur, taken>>
 
-(* parse_batch, then parse_batches: append to full, broadcast, return after the sentinel. *)
+(* line_batch_parse, then parse_batches: append to full, broadcast, return after the sentinel. *)
 ParserPublish ==
     /\ ppc = "parse"
     /\ fullQ' = Append(fullQ, pslot)

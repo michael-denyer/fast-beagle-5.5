@@ -59,6 +59,7 @@ The imputation writer splits a long cluster into work items of at most `PIECE_RE
 - `src/`: the C port. Its directories mirror the Java packages (`blbutil`, `beagleutil`, `vcf`, `main`, …), and each file names the Java file it was ported from.
 - `src/jcompat/`: C reproductions of the Java library behaviour Beagle depends on. `make check-jcompat` compares each against output printed by real Java (`tests/jcompat/JcompatFixtures.java`).
 - `src/vcf/interval_it.c`: the `chrom=` interval that both the target and the reference records pass through. It skips records before the interval, and the first record after the interval ends the stream. It reads the source at most one record past the interval. With no interval, every record passes through.
+- `src/vcf/line_batch.c`: the batch of 1024 lines that the target reader (`vcf_it.c`) and the reference reader (`block_reader.c`) read and parse in parallel. It stores read and parse errors without raising them, because the two readers report a failed read by different rules ([divergences](beagle-divergences.md)).
 - `src/beagleutil/comp_hap_queue.c`: the composite haplotype tracker.
 - `src/bgen/`: the BGEN writer for `bgen=plink2` and `bgen=phased` ([BGEN output](usage.md#bgen-output)).
 - `src/main/vcf_index.c`: the tabix index writer for `tbi=true`.

@@ -81,8 +81,8 @@ Unlock(t) ==
     /\ owner' = None
     /\ UNCHANGED <<proc, exiting, pc, inTry, deferred>>
 
-(* parallel_for parse tasks run under util_try (parse_task in block_reader.c
-   and vcf_it.c). The reader is under util_try for its whole life
+(* parallel_for parse tasks run under util_try (parse_task in line_batch.c).
+   The reader is under util_try for its whole life
    (read_ahead in sliding_window.c). *)
 EnterTry(w) ==
     /\ Unlocked(w) /\ ~inTry[w]
