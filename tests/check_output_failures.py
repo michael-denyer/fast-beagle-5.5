@@ -386,12 +386,16 @@ class OutputFailures(unittest.TestCase):
         if sys.platform != "darwin":
             self.skipTest("interrupts the run around open with a macOS interposer")
         # The pause on either side of the creation lets the interrupt end the run there, if nothing holds it off.
+        # If the lock does, main stops in fdopen, before it writes, so it cannot complete the BGEN files first.
         interrupt_around_open = (
-            "#include <fcntl.h>\n#include <signal.h>\n#include <stdarg.h>\n#include <stdlib.h>\n#include <string.h>\n"
-            "#include <unistd.h>\n"
+            "#define _DARWIN_C_SOURCE\n"  # names the same fdopen as run_outputs.c does
+            "#include <fcntl.h>\n#include <signal.h>\n#include <stdarg.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+            "#include <string.h>\n#include <unistd.h>\nstatic int interrupted;\n"
+            "static FILE *replacement_fdopen(int fd, const char *mode) {\n"
+            "    while (interrupted) pause();\n    return fdopen(fd, mode);\n}\n"
             "static void interrupt_at(const char *path, const char *side) {\n"
             '    if (!strstr(path, getenv("INTERRUPT_AT")) || strcmp(side, getenv("INTERRUPT_SIDE"))) return;\n'
-            "    kill(getpid(), SIGTERM);\n    usleep(300000);\n}\n"
+            "    interrupted = 1;\n    kill(getpid(), SIGTERM);\n    usleep(300000);\n}\n"
             "static int replacement_open(const char *path, int flags, ...) {\n"
             "    va_list ap;\n    va_start(ap, flags);\n"
             "    int mode = flags & O_CREAT ? va_arg(ap, int) : 0;\n    va_end(ap);\n"
@@ -399,7 +403,7 @@ class OutputFailures(unittest.TestCase):
             '    interrupt_at(path, "after");\n    return fd;\n}\n'
         )
         with tempfile.TemporaryDirectory() as build:
-            env = interposer(Path(build) / "open.dylib", interrupt_around_open, "open")
+            env = interposer(Path(build) / "open.dylib", interrupt_around_open, "open", "fdopen")
             for suffix in (".bgen", ".info", ".sample"):
                 for side in ("before", "after"):
                     with self.subTest(suffix=suffix, side=side), tempfile.TemporaryDirectory() as tmp:
@@ -412,18 +416,42 @@ class OutputFailures(unittest.TestCase):
                         self.assertEqual(proc.stderr, "")
                         self.assertLessEqual({p.name for p in root.iterdir()}, {"result.log", "result.vcf.gz"})
 
+    def test_interrupt_after_bgen_completion_keeps_it(self):
+        if sys.platform != "darwin":
+            self.skipTest("interrupts the run in fclose with a macOS interposer")
+        # Main closes the log after it completes the BGEN files, and stops there.
+        interrupt_at_log_close = (
+            "#include <fcntl.h>\n#include <signal.h>\n#include <stdio.h>\n#include <string.h>\n#include <sys/param.h>\n"
+            "#include <unistd.h>\n"
+            "static int replacement_fclose(FILE *f) {\n"
+            '    char path[MAXPATHLEN] = "";\n    fcntl(fileno(f), F_GETPATH, path);\n'
+            '    if (strstr(path, "/result.log")) {\n'
+            "        kill(getpid(), SIGTERM);\n        for (;;) pause();\n    }\n"
+            "    return fclose(f);\n}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = interposer(Path(tmp) / "fclose.dylib", interrupt_at_log_close, "fclose")
+            files = {}
+            for name, run_env, status in (("whole", None, 0), ("interrupted", env, -signal.SIGTERM)):
+                out = Path(tmp) / name / "result"
+                out.parent.mkdir()
+                proc = run({"gt": ROOT / "data/ref.vcf.gz", "out": out, "bgen": "phased"}, env=run_env)
+                self.assertEqual(proc.returncode, status, proc.stderr)
+                files[name] = [out.with_suffix(suffix).read_bytes() for suffix in (".bgen", ".info", ".sample")]
+            self.assertEqual(files["interrupted"], files["whole"])
+
     def test_early_end_spares_bgen_with_old_contents(self):
         if sys.platform != "darwin" or os.geteuid() == 0:
             self.skipTest("needs a macOS interposer and an access control entry that applies to this user")
         # The pause in ftruncate lets the interrupt end the run there, if nothing holds it off. If the
-        # lock does, the pause in fdopen, the next call, ends the run before anything is written.
+        # lock does, main stops in fdopen, the next call, before anything is written.
         end_around_ftruncate = (
             "#define _DARWIN_C_SOURCE\n"  # names the same fdopen as run_outputs.c does
             "#include <errno.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
             "#include <string.h>\n#include <sys/param.h>\n#include <unistd.h>\nstatic int interrupted;\n"
             "static void interrupt(void) { interrupted = 1; kill(getpid(), SIGTERM); usleep(300000); }\n"
             "static FILE *replacement_fdopen(int fd, const char *mode) {\n"
-            "    if (interrupted) usleep(300000);\n    return fdopen(fd, mode);\n}\n"
+            "    while (interrupted) pause();\n    return fdopen(fd, mode);\n}\n"
             "static int replacement_ftruncate(int fd, off_t size) {\n"
             '    char path[MAXPATHLEN], *suffix = NULL, *end = getenv("END");\n'
             "    if (fcntl(fd, F_GETPATH, path) == 0) suffix = strrchr(path, '.');\n"
