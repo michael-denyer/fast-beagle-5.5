@@ -113,13 +113,46 @@ static uint32_t scaled(uint32_t num, uint32_t max) {
     return (num * max + DOSAGE_4TH) / DOSAGE_MID;
 }
 
+/* A sample's two values in the probability data: P(ALT/ALT) and P(ALT/REF),
+ * or in a phased record P(hap1 = ALT) and P(hap2 = ALT). */
+typedef struct {
+    uint32_t v0, v1;
+} prob_pair;
+
+static prob_pair sample_probs(const plink2_geno *x, bool phased, bool dphase_on, uint32_t max) {
+    uint32_t d = (uint32_t)x->d;
+    if (!phased) {
+        if (!x->has_dosage) return (prob_pair){x->g == 2 ? max : 0, x->g == 1 ? max : 0};
+        if (d <= DOSAGE_MID) return (prob_pair){0, scaled(d, max)};
+        uint32_t hom = scaled(d - DOSAGE_MID, max);
+        return (prob_pair){hom, max - hom};
+    }
+    if (!x->has_dosage) {
+        if (x->g == 2) return (prob_pair){max, max};
+        if (x->g != 1) return (prob_pair){0, 0};
+        if (x->hp) return x->pi ? (prob_pair){max, 0} : (prob_pair){0, max};
+        /* ConstructBgen13LookupTables: half_val_roundeven */
+        uint32_t half = ((max + 1) / 2) & ~1u;
+        return (prob_pair){half, half};
+    }
+    if (dphase_on && x->has_dphase) {
+        return (prob_pair){scaled((uint32_t)((x->d + x->dphase) >> 1), max),
+                           scaled((uint32_t)((x->d - x->dphase) >> 1), max)};
+    }
+    if (!x->hp) {
+        uint32_t v = (d * max + DOSAGE_MID) / DOSAGE_MAX;
+        return (prob_pair){v, v};
+    }
+    uint32_t carrier = d > DOSAGE_MID ? max : scaled(d, max);
+    uint32_t other = d > DOSAGE_MID ? scaled(d - DOSAGE_MID, max) : 0;
+    return x->pi ? (prob_pair){carrier, other} : (prob_pair){other, carrier};
+}
+
 /* The uncompressed probability data of a diploid autosome record
  * (plink2_export.cc, the !is_haploid path). */
 static void probability_block(const bgen_writer *bw, bgen_scratch *sc, const plink2_geno *geno, int n) {
     kstring_t *b = &sc->block;
     uint32_t max = bw->max;
-    /* ConstructBgen13LookupTables: half_val_roundeven */
-    uint32_t half = ((max + 1) / 2) & ~1u;
     bool phased = false;
     bool dphase_on = false;
     for (int j = 0; j < n; ++j) {
@@ -143,54 +176,9 @@ static void probability_block(const bgen_writer *bw, bgen_scratch *sc, const pli
     kputc_((char)bw->bits, b);
     uint32_t *probs = probs_buf(sc, 2 * (size_t)n);
     for (int j = 0; j < n; ++j) {
-        const plink2_geno *x = &geno[j];
-        uint32_t d = (uint32_t)x->d;
-        uint32_t v0, v1;
-        if (!phased) {
-            /* P(ALT/ALT), P(ALT/REF) */
-            if (!x->has_dosage) {
-                v0 = x->g == 2 ? max : 0;
-                v1 = x->g == 1 ? max : 0;
-            } else if (d > DOSAGE_MID) {
-                v0 = scaled(d - DOSAGE_MID, max);
-                v1 = max - v0;
-            } else {
-                v0 = 0;
-                v1 = scaled(d, max);
-            }
-        } else if (!x->has_dosage) {
-            /* P(hap1 = ALT), P(hap2 = ALT) */
-            if (x->g == 1) {
-                if (x->hp) {
-                    v0 = x->pi ? max : 0;
-                    v1 = x->pi ? 0 : max;
-                } else {
-                    v0 = v1 = half;
-                }
-            } else {
-                v0 = v1 = x->g == 2 ? max : 0;
-            }
-        } else if (dphase_on && x->has_dphase) {
-            v0 = scaled((uint32_t)((x->d + x->dphase) >> 1), max);
-            v1 = scaled((uint32_t)((x->d - x->dphase) >> 1), max);
-        } else if (x->hp) {
-            if (d > DOSAGE_MID) {
-                v0 = scaled(d - DOSAGE_MID, max);
-                v1 = max;
-            } else {
-                v0 = 0;
-                v1 = scaled(d, max);
-            }
-            if (x->pi) {
-                uint32_t t = v0;
-                v0 = v1;
-                v1 = t;
-            }
-        } else {
-            v0 = v1 = (d * max + DOSAGE_MID) / DOSAGE_MAX;
-        }
-        probs[2 * j] = v0;
-        probs[2 * j + 1] = v1;
+        prob_pair p = sample_probs(&geno[j], phased, dphase_on, max);
+        probs[2 * j] = p.v0;
+        probs[2 * j + 1] = p.v1;
     }
     put_bits(b, probs, 2 * (size_t)n, bw->bits);
 }
