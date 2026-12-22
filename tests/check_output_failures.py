@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check what runs of a Beagle binary report and which files they leave.
 
-Runs every tests/output_failures/*_test.py, so a new part needs only its file.
+Runs every tests/output_failures/<name>_test.py, so a new part needs only its
+file. unittest skips a file whose <name> is not a Python identifier.
 
 Usage: tests/check_output_failures.py [beagle [unittest options]]
 The default binary is build/beagle. -k selects tests by file, class or test
