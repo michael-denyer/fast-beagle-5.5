@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "blbutil/utilities.h"
+#include "bref3_writer.h"
 #include "main/vcf_index.h"
 
 /* Interpose allocator wrappers in this translation unit to verify bref3_it
@@ -63,23 +64,6 @@ static char *tracked_strndup(const char *s, size_t n) {
 #undef util_realloc
 #undef util_grow
 #undef util_strndup
-
-static void write_be32(FILE *f, int32_t v) {
-    uint32_t u = (uint32_t)v;
-    uint8_t b[4] = {(uint8_t)(u >> 24), (uint8_t)(u >> 16), (uint8_t)(u >> 8), (uint8_t)u};
-    assert(fwrite(b, 1, 4, f) == 4);
-}
-
-static void write_be16(FILE *f, uint16_t v) {
-    uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v};
-    assert(fwrite(b, 1, 2, f) == 2);
-}
-
-static void write_utf(FILE *f, const char *s) {
-    size_t n = strlen(s);
-    write_be16(f, (uint16_t)n);
-    if (n > 0) assert(fwrite(s, 1, n, f) == n);
-}
 
 static void open_bref3(void *arg) {
     sample_file_it it = bref3_it_open((const char *)arg, NULL, NULL);
