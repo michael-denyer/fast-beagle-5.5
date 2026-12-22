@@ -89,7 +89,7 @@ static int set_final_ref_segs(low_freq_phase_states *st) {
     return n_comp_haps;
 }
 
-int low_freq_phase_states_ibs_states(low_freq_phase_states *st, int targ_hap, const int *slot, int *haps, uint8_t *mismatch) {
+int low_freq_phase_states_ibs_states(low_freq_phase_states *st, int targ_hap, const kept_rows *rows, int *haps, uint8_t *mismatch) {
     comp_hap_tracker_clear(&st->t);
     for (int j = 0; j < st->max_states; ++j) st->comp_hap_hap[j].n = st->comp_hap_end[j].n = 0;
     for (int step = 0; step < st->ibs->n_steps; ++step) {
@@ -113,7 +113,7 @@ int low_freq_phase_states_ibs_states(low_freq_phase_states *st, int targ_hap, co
             }
             mis[j] = bit_array_allele(all_haps[st->comp_hap_to_hap[j]], hap_bits, m) == obs_allele ? 0 : 1;
         }
-        if (slot[m] >= 0) memcpy(haps + (size_t)slot[m] * row, st->comp_hap_to_hap, (size_t)n_comp_haps * sizeof *haps);
+        if (kept_rows_has(rows, m)) memcpy(haps + kept_rows_offset(rows, m), st->comp_hap_to_hap, (size_t)n_comp_haps * sizeof *haps);
     }
     return n_comp_haps;
 }
