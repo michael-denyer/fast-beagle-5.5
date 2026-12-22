@@ -3,17 +3,18 @@
 (* The read-ahead hand-over in src/vcf/sliding_window.c: hand_over,        *)
 (* read_windows, read_ahead, sliding_window_next and sliding_window_close. *)
 (* The reader thread produces windows 1..NWindows and then NULL (0 here),  *)
-(* and hands each over through ahead and ready, waiting until the caller   *)
-(* clears ready or sets stop. Producing window k with k in FailAt may      *)
-(* instead fail (util_try catches util_exit): the reader sets error and    *)
-(* ready and returns. The caller takes windows with sliding_window_next    *)
-(* and may call sliding_window_close at any point, which sets stop and     *)
-(* joins the reader. Each step below is one critical section under the     *)
-(* mutex, or the unlocked production of a window, as in BlockReader.tla.   *)
-(* Both threads wait on the one condition variable changed: a thread with  *)
-(* pc "wait" is in its wait set, and only a broadcast (Wake) or a spurious *)
-(* wakeup takes it out, so a lost wakeup shows up as a liveness violation. *)
-(* Source read at f87f6af.                                                 *)
+(* and hands each over through ahead and state, waiting until the caller   *)
+(* empties state or sets stop. Producing window k with k in FailAt may     *)
+(* instead fail (util_try catches util_exit): the reader sets state to     *)
+(* "failed" and returns. sw->error holds only the message, so it is not    *)
+(* modelled. The caller takes windows with sliding_window_next and may     *)
+(* call sliding_window_close at any point, which sets stop and joins the   *)
+(* reader. Each step below is one critical section under the mutex, or the *)
+(* unlocked production of a window, as in BlockReader.tla. Both threads    *)
+(* wait on the one condition variable changed: a thread with pc "wait" is  *)
+(* in its wait set, and only a broadcast (Wake) or a spurious wakeup takes *)
+(* it out, so a lost wakeup shows up as a liveness violation. Source read  *)
+(* at 7888952 and as changed by the commit that adds ahead_state.          *)
 (***************************************************************************)
 EXTENDS Integers, Sequences
 
@@ -25,9 +26,8 @@ Null == 0
 Windows == 1 .. NWindows
 
 VARIABLES
-    ready,     \* sw->ready
+    state,     \* sw->state: "empty", "window", "end" or "failed", the ahead_state values
     stop,      \* sw->stop
-    error,     \* sw->error != NULL
     ahead,     \* sw->ahead: Null or a window
     rpc,       \* the reader: "produce", "hand", "fail", "wait", "check" or "done"
     w,         \* the reader's local w in read_windows: Null or a window
@@ -36,7 +36,7 @@ VARIABLES
     cpc,       \* the consumer: "idle" (between calls), "wait", "check", "join", "closed" or "exited"
     got        \* what sliding_window_next returned, in order: windows or Null
 
-vars == <<ready, stop, error, ahead, rpc, w, produced, failedAt, cpc, got>>
+vars == <<state, stop, ahead, rpc, w, produced, failedAt, cpc, got>>
 
 Range(s) == {s[i] : i \in DOMAIN s}
 
@@ -44,7 +44,7 @@ Range(s) == {s[i] : i \in DOMAIN s}
 Wake(pc) == IF pc = "wait" THEN "check" ELSE pc
 
 TypeOK ==
-    /\ ready \in BOOLEAN /\ stop \in BOOLEAN /\ error \in BOOLEAN
+    /\ state \in {"empty", "window", "end", "failed"} /\ stop \in BOOLEAN
     /\ ahead \in {Null} \cup Windows
     /\ rpc \in {"produce", "hand", "fail", "wait", "check", "done"}
     /\ w \in {Null} \cup Windows
@@ -54,7 +54,7 @@ TypeOK ==
     /\ got \in Seq({Null} \cup Windows) /\ Len(got) <= NWindows + 1
 
 Init ==
-    /\ ready = FALSE /\ stop = FALSE /\ error = FALSE
+    /\ state = "empty" /\ stop = FALSE
     /\ ahead = Null
     /\ rpc = "produce" /\ w = Null /\ produced = 0 /\ failedAt = Null
     /\ cpc = "idle" /\ got = <<>>
@@ -63,38 +63,38 @@ Init ==
 (* Reader thread *)
 
 (* read_windows: next_*_window makes window produced + 1, or fails inside
-   it, or w stays NULL once the last window has been read. *)
+   it, or the loop has ended after the last window and w is the final NULL. *)
 Produce ==
     /\ rpc = "produce"
     /\ IF produced = NWindows
          THEN w' = Null /\ rpc' = "hand" /\ UNCHANGED <<produced, failedAt>>
          ELSE \/ w' = produced + 1 /\ produced' = produced + 1 /\ rpc' = "hand" /\ UNCHANGED failedAt
               \/ produced + 1 \in FailAt /\ failedAt' = produced + 1 /\ rpc' = "fail" /\ UNCHANGED <<w, produced>>
-    /\ UNCHANGED <<ready, stop, error, ahead, cpc, got>>
+    /\ UNCHANGED <<state, stop, ahead, cpc, got>>
 
 (* hand_over's wait loop, then read_windows' return test. *)
-AwaitTaken(isReady) ==
-    rpc' = IF isReady /\ ~stop THEN "wait"
+AwaitTaken(s) ==
+    rpc' = IF s # "empty" /\ ~stop THEN "wait"
            ELSE IF stop \/ w = Null THEN "done" ELSE "produce"
 
 (* hand_over up to its first wait: publish w and broadcast. *)
 HandOver ==
     /\ rpc = "hand"
-    /\ ahead' = w /\ ready' = TRUE
+    /\ ahead' = w /\ state' = IF w # Null THEN "window" ELSE "end"
     /\ cpc' = Wake(cpc)
-    /\ AwaitTaken(TRUE)
-    /\ UNCHANGED <<stop, error, w, produced, failedAt, got>>
+    /\ AwaitTaken(state')
+    /\ UNCHANGED <<stop, w, produced, failedAt, got>>
 
 (* hand_over's re-check after a wakeup. *)
 ReaderCheck ==
     /\ rpc = "check"
-    /\ AwaitTaken(ready)
-    /\ UNCHANGED <<ready, stop, error, ahead, w, produced, failedAt, cpc, got>>
+    /\ AwaitTaken(state)
+    /\ UNCHANGED <<state, stop, ahead, w, produced, failedAt, cpc, got>>
 
 (* read_ahead after util_try returns an error. *)
 Fail ==
     /\ rpc = "fail"
-    /\ error' = TRUE /\ ready' = TRUE
+    /\ state' = "failed"
     /\ cpc' = Wake(cpc)
     /\ rpc' = "done"
     /\ UNCHANGED <<stop, ahead, w, produced, failedAt, got>>
@@ -103,27 +103,27 @@ Fail ==
 (* Consumer: the main thread *)
 
 (* sliding_window_next under the mutex: wait, or exit on error, or take ahead
-   (clearing ready and waking the reader), or return NULL leaving ready set.
+   (emptying state and waking the reader), or return NULL leaving state "end".
    The caller may keep calling next after NULL and gets NULL each time; got
    records the first NULL only, which keeps the state space finite. *)
 TakeOrWait ==
-    IF ~ready
-      THEN cpc' = "wait" /\ UNCHANGED <<ready, ahead, rpc, got>>
-    ELSE IF error
-      THEN cpc' = "exited" /\ UNCHANGED <<ready, ahead, rpc, got>>
-    ELSE IF ahead # Null
+    IF state = "empty"
+      THEN cpc' = "wait" /\ UNCHANGED <<state, ahead, rpc, got>>
+    ELSE IF state = "failed"
+      THEN cpc' = "exited" /\ UNCHANGED <<state, ahead, rpc, got>>
+    ELSE IF state = "window"
       THEN /\ got' = Append(got, ahead)
-           /\ ahead' = Null /\ ready' = FALSE
+           /\ ahead' = Null /\ state' = "empty"
            /\ rpc' = Wake(rpc)
            /\ cpc' = "idle"
     ELSE /\ got' = IF Null \in Range(got) THEN got ELSE Append(got, Null)
          /\ cpc' = "idle"
-         /\ UNCHANGED <<ready, ahead, rpc>>
+         /\ UNCHANGED <<state, ahead, rpc>>
 
 ConsumerNext ==
     /\ cpc \in {"idle", "check"}
     /\ TakeOrWait
-    /\ UNCHANGED <<stop, error, w, produced, failedAt>>
+    /\ UNCHANGED <<stop, w, produced, failedAt>>
 
 (* sliding_window_close: set stop, broadcast, then join the reader. *)
 Close ==
@@ -131,21 +131,21 @@ Close ==
     /\ stop' = TRUE
     /\ rpc' = Wake(rpc)
     /\ cpc' = "join"
-    /\ UNCHANGED <<ready, error, ahead, w, produced, failedAt, got>>
+    /\ UNCHANGED <<state, ahead, w, produced, failedAt, got>>
 
 Join ==
     /\ cpc = "join" /\ rpc = "done"
     /\ cpc' = "closed"
-    /\ UNCHANGED <<ready, stop, error, ahead, rpc, w, produced, failedAt, got>>
+    /\ UNCHANGED <<state, stop, ahead, rpc, w, produced, failedAt, got>>
 
 (* pthread_cond_wait may return with no broadcast. *)
 SpuriousReader ==
     /\ rpc = "wait" /\ rpc' = "check"
-    /\ UNCHANGED <<ready, stop, error, ahead, w, produced, failedAt, cpc, got>>
+    /\ UNCHANGED <<state, stop, ahead, w, produced, failedAt, cpc, got>>
 
 SpuriousConsumer ==
     /\ cpc = "wait" /\ cpc' = "check"
-    /\ UNCHANGED <<ready, stop, error, ahead, rpc, w, produced, failedAt, got>>
+    /\ UNCHANGED <<state, stop, ahead, rpc, w, produced, failedAt, got>>
 
 Finished == cpc \in {"closed", "exited"} /\ UNCHANGED vars
 
@@ -177,14 +177,14 @@ AheadNotGiven == ahead # Null => ahead \notin Range(got)
 NoLeak == cpc = "closed" => \A k \in 1 .. produced : k \in Range(got) \/ k = ahead
 
 (* The reader fails producing window k+1 only after the consumer has taken
-   windows 1..k, and the consumer takes nothing more once error is set. *)
-ErrorAfterPrefix == error => Len(got) = failedAt - 1 /\ Null \notin Range(got)
+   windows 1..k, and the consumer takes nothing more once state is "failed". *)
+ErrorAfterPrefix == state = "failed" => Len(got) = failedAt - 1 /\ Null \notin Range(got)
 
 (* The reader never leaves a window behind when it fails. *)
-ErrorNoAhead == error => ahead = Null
+ErrorNoAhead == state = "failed" => ahead = Null
 
 (* Liveness *)
 CloseTerminates == [](cpc = "join" => <>(cpc = "closed"))
 NextReturns == [](cpc \in {"wait", "check"} => <>(cpc \in {"idle", "exited"}))
-ExitOnlyOnError == [](cpc = "exited" => error /\ Len(got) = failedAt - 1)
+ExitOnlyOnError == [](cpc = "exited" => state = "failed" /\ Len(got) = failedAt - 1)
 =============================================================================

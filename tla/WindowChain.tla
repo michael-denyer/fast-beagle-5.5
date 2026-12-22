@@ -54,7 +54,7 @@ VARIABLES
     rwin,     \* the reference records of the last window made
     inLen,    \* how many records of the last window were carried into it
     seen,     \* the target records of every window made
-    done,     \* sw->done
+    done,     \* last_window of the last window made
     fixed     \* the last window, made or rejected, left the reader where it found it
 
 vars == <<T, R, pc, next, rnext, nRead, tov, rov, twin, rwin, inLen, seen, done, fixed>>
