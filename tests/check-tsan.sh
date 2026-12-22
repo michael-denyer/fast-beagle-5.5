@@ -24,7 +24,7 @@ rsync -a --delete --exclude build "$ROOT/Makefile" "$ROOT/java" "$ROOT/src" "$RO
 # make does not rebuild objects when only CFLAGS change.
 make -C "$TSAN" clean > /dev/null
 make -C "$TSAN" CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=thread" build/beagle check-unit build/output/bgen_files_fixture \
-  > "$TSAN/make.log" 2>&1 || { echo "FAIL ThreadSanitizer build or unit test ($TSAN/make.log)"; tail -40 "$TSAN/make.log"; exit 1; }
+  > "$TSAN/make.log" 2>&1 || { cat "$TSAN/make.log"; echo "FAIL ThreadSanitizer build or unit test ($TSAN/make.log)"; exit 1; }
 echo "PASS ThreadSanitizer build and unit tests"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT

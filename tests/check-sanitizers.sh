@@ -28,7 +28,10 @@ SAN_CFLAGS="$SAN_CFLAGS -Wno-pass-failed"
 # make does not rebuild objects when only CFLAGS change.
 make -C "$SAN" clean > /dev/null
 make -C "$SAN" CFLAGS="$SAN_CFLAGS" build/beagle check-unit check-records build/output/bgen_files_fixture \
-  > "$SAN/make.log" 2>&1 || { echo "FAIL sanitizer build or unit test ($SAN/make.log)"; tail -40 "$SAN/make.log"; exit 1; }
+  > "$SAN/make.log" 2>&1 || {
+    # The .asan files hold the reports of a test that the Makefile gives a log_path.
+    cat "$SAN/make.log" "$SAN"/build/*/*.asan.* 2> /dev/null
+    echo "FAIL sanitizer build or unit test ($SAN/make.log)"; exit 1; }
 echo "PASS sanitizer build and unit tests"
 
 leaks=0
