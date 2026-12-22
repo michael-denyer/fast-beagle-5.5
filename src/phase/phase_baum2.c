@@ -173,12 +173,20 @@ static void bwd_end_step(bwd_pass *bp) {
     --bp->c;
 }
 
-static void bwd_finish(bwd_pass *bp) {
-    while (bp->c >= 0) {
-        hmm_lane lanes[3];
-        bwd_step(bp, lanes);
-        hmm_bwd_lanes(lanes, 3);
-        bwd_end_step(bp);
+/* Steps the unfinished passes together until all are done. */
+static void run_bwd(bwd_pass *bp, int n) {
+    for (;;) {
+        hmm_lane lanes[HMM_MAX_LANES];
+        bwd_pass *live[2];
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            if (bp[i].c < 0) continue;
+            bwd_step(&bp[i], lanes + 3 * k);
+            live[k++] = &bp[i];
+        }
+        if (k == 0) return;
+        hmm_bwd_lanes(lanes, 3 * k);
+        for (int i = 0; i < k; ++i) bwd_end_step(live[i]);
     }
 }
 
@@ -313,12 +321,19 @@ static void fwd_end_step(fwd_pass *fp) {
     ++fp->c;
 }
 
-static void fwd_finish(fwd_pass *fp) {
-    while (fp->c < fp->mc->n_clusters) {
-        hmm_lane lanes[3];
-        fwd_step(fp, lanes);
-        hmm_fwd_lanes(lanes, 3);
-        fwd_end_step(fp);
+static void run_fwd(fwd_pass *fp, int n) {
+    for (;;) {
+        hmm_lane lanes[HMM_MAX_LANES];
+        fwd_pass *live[2];
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            if (fp[i].c >= fp[i].mc->n_clusters) continue;
+            fwd_step(&fp[i], lanes + 3 * k);
+            live[k++] = &fp[i];
+        }
+        if (k == 0) return;
+        hmm_fwd_lanes(lanes, 3 * k);
+        for (int i = 0; i < k; ++i) fwd_end_step(live[i]);
     }
 }
 
@@ -348,35 +363,16 @@ static void end_sample(const phase_baum2 *pb, marker_cluster *mc, swap_rate *rat
  * independent, so their backward passes, and then their forward passes, take
  * their steps together until the shorter one ends. */
 void phase_baum2_phase_pair(phase_baum2 *pb0, int sample0, phase_baum2 *pb1, int sample1, swap_rate *rate) {
-    marker_cluster mc0 = {0}, mc1 = {0};
-    bool run0 = begin_sample(pb0, sample0, &mc0);
-    bool run1 = sample1 >= 0 && begin_sample(pb1, sample1, &mc1);
-    bwd_pass b0 = {0}, b1 = {0};
-    if (run0) bwd_begin(&b0, pb0, &mc0);
-    if (run1) bwd_begin(&b1, pb1, &mc1);
-    while (run0 && run1 && b0.c >= 0 && b1.c >= 0) {
-        hmm_lane lanes[6];
-        bwd_step(&b0, lanes);
-        bwd_step(&b1, lanes + 3);
-        hmm_bwd_lanes(lanes, 6);
-        bwd_end_step(&b0);
-        bwd_end_step(&b1);
-    }
-    if (run0) bwd_finish(&b0);
-    if (run1) bwd_finish(&b1);
-    fwd_pass f0 = {0}, f1 = {0};
-    if (run0) fwd_begin(&f0, pb0, &mc0);
-    if (run1) fwd_begin(&f1, pb1, &mc1);
-    while (run0 && run1 && f0.c < mc0.n_clusters && f1.c < mc1.n_clusters) {
-        hmm_lane lanes[6];
-        fwd_step(&f0, lanes);
-        fwd_step(&f1, lanes + 3);
-        hmm_fwd_lanes(lanes, 6);
-        fwd_end_step(&f0);
-        fwd_end_step(&f1);
-    }
-    if (run0) fwd_finish(&f0);
-    if (run1) fwd_finish(&f1);
-    if (run0) end_sample(pb0, &mc0, rate);
-    if (run1) end_sample(pb1, &mc1, rate);
+    phase_baum2 *pb[2];
+    marker_cluster mc[2];
+    int n = 0;
+    if (begin_sample(pb0, sample0, &mc[n])) pb[n++] = pb0;
+    if (sample1 >= 0 && begin_sample(pb1, sample1, &mc[n])) pb[n++] = pb1;
+    bwd_pass b[2];
+    for (int i = 0; i < n; ++i) bwd_begin(&b[i], pb[i], &mc[i]);
+    run_bwd(b, n);
+    fwd_pass f[2];
+    for (int i = 0; i < n; ++i) fwd_begin(&f[i], pb[i], &mc[i]);
+    run_fwd(f, n);
+    for (int i = 0; i < n; ++i) end_sample(pb[i], &mc[i], rate);
 }
