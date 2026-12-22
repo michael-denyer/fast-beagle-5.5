@@ -13,12 +13,12 @@ fast-beagle is licensed under GPL-3.0-or-later ([LICENSE](LICENSE)). It is a der
 
 ## PLINK 2.0
 
-- Files: `src/bgen/bgen_writer.c`, `src/bgen/bgen_writer.h`, `src/bgen/plink2_num.c` and `src/bgen/plink2_num.h`.
+- Files: `src/bgen/bgen_writer.c`, `bgen_writer.h`, `bgen_internal.h`, `bgen_plink2.c`, `plink2_num.c` and `plink2_num.h`.
 - Version: PLINK 2.0 v2.0.0-a.7.8.
 - Copyright (C) 2005-2026 Shaun Purcell, Christopher Chang.
 - License: GPL-3.0-or-later for `plink2_import.cc`, `plink2_data.cc`, `plink2_filter.cc` and `plink2_export.cc`. LGPL-3.0-or-later for `plink2_pvar.cc` and `include/plink2_string.cc`.
 
-`src/bgen/bgen_writer.*` ports code from `plink2_import.cc`, `plink2_data.cc`, `plink2_pvar.cc`, `plink2_filter.cc` and `plink2_export.cc`. `src/bgen/plink2_num.*` ports code from `include/plink2_string.cc`. LGPL-3.0-or-later permits conveying this code as part of a GPL-3.0-or-later work. Each of the four files carries the PLINK copyright line, names the upstream files, and states that it was modified in 2026.
+`src/bgen/bgen_plink2.c` ports code from `plink2_import.cc`, `plink2_data.cc`, `plink2_pvar.cc`, `plink2_filter.cc` and `plink2_export.cc`. `src/bgen/bgen_writer.c` ports code from `plink2_import.cc`, `plink2_filter.cc` and `plink2_export.cc`. `src/bgen/bgen_writer.h` and `src/bgen/bgen_internal.h` hold the types and declarations of both. `src/bgen/plink2_num.*` ports code from `include/plink2_string.cc`. LGPL-3.0-or-later permits conveying this code as part of a GPL-3.0-or-later work. Each of the six files carries the PLINK copyright line, names the upstream files, and states that it was modified in 2026.
 
 ## fdlibm 5.3
 
