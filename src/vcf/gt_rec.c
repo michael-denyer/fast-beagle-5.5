@@ -29,8 +29,7 @@ void gt_rec_parse(gt_rec *rec, const char *line, size_t len, const vcf_header *h
     gt_fields_init(&f, line, len, h, &rec->marker, false);
 
     /* VcfRecGTParser.hapListRep */
-    int_list *lists = util_malloc((size_t)n_alleles * sizeof *lists);
-    memset(lists, 0, (size_t)n_alleles * sizeof *lists);
+    hap_lists lists = hap_lists_new(n_alleles);
     int_list missing = {0};
     bool is_phased = true;
     for (int s = 0; s < smp->n; ++s) {
@@ -44,64 +43,53 @@ void gt_rec_parse(gt_rec *rec, const char *line, size_t len, const vcf_header *h
             int_list_add(&missing, s);
             is_phased = false;
         } else {
-            int_list_add(&lists[a1], s << 1);
-            int_list_add(&lists[a2], (s << 1) | 1);
+            int_list_add(&lists.haps[a1], s << 1);
+            int_list_add(&lists.haps[a2], (s << 1) | 1);
         }
     }
 
     /* HapListRep.majorAllele: the most frequent allele, the lowest index on ties. */
-    int major = 0;
+    lists.major = 0;
     for (int a = 1; a < n_alleles; ++a) {
-        if (lists[a].n > lists[major].n) major = a;
-    }
-    int non_major = 0;
-    for (int a = 0; a < n_alleles; ++a) {
-        if (a != major) non_major += lists[a].n;
+        if (lists.haps[a].n > lists.haps[lists.major].n) lists.major = a;
     }
 
     rec->is_phased = is_phased;
     rec->n_haps = smp->n << 1;
-    rec->major_allele = major;
-    rec->n_missing = missing.n;
-    rec->missing = missing.v;
-    if (non_major <= (smp->n >> 7)) {
-        rec->kind = n_alleles == 2 ? GT_LOW_MAF_DIALLELIC : GT_LOW_MAF;
-        rec->hap_list_len = util_malloc((size_t)n_alleles * sizeof *rec->hap_list_len);
-        rec->hap_lists = util_malloc((size_t)n_alleles * sizeof *rec->hap_lists);
-        for (int a = 0; a < n_alleles; ++a) {
-            bool keep = a != major;
-            rec->hap_list_len[a] = keep ? lists[a].n : 0;
-            rec->hap_lists[a] = keep ? lists[a].v : NULL;
-            if (!keep) free(lists[a].v);
-        }
+    if (hap_lists_n_non_major(&lists) <= (smp->n >> 7)) {
+        rec->kind = GT_LOW_MAF;
+        free(lists.haps[lists.major].v);
+        lists.haps[lists.major] = (int_list){0};
+        rec->low_maf.lists = lists;
+        rec->low_maf.missing = missing;
     } else {
         rec->kind = GT_BIT_ARRAY;
-        int bpa = rec->bits_per_allele = marker_bits_per_allele(&rec->marker);
-        rec->allele_bits = bit_array_new((size_t)rec->n_haps * (size_t)bpa);
-        rec->missing_bits = bit_array_new((size_t)smp->n);
+        int bpa = rec->bits.bits_per_allele = marker_bits_per_allele(&rec->marker);
+        rec->bits.alleles = bit_array_new((size_t)rec->n_haps * (size_t)bpa);
+        rec->bits.missing = bit_array_new((size_t)smp->n);
         for (int a = 0; a < n_alleles; ++a) {
-            for (int j = 0; j < lists[a].n; ++j) {
+            const int_list *haps = &lists.haps[a];
+            for (int j = 0; j < haps->n; ++j) {
                 for (int k = 0; k < bpa; ++k) {
-                    if ((a >> k) & 1) bit_array_set(rec->allele_bits, (size_t)lists[a].v[j] * (size_t)bpa + (size_t)k);
+                    if ((a >> k) & 1) bit_array_set(rec->bits.alleles, (size_t)haps->v[j] * (size_t)bpa + (size_t)k);
                 }
             }
-            free(lists[a].v);
         }
-        for (int j = 0; j < missing.n; ++j) bit_array_set(rec->missing_bits, (size_t)missing.v[j]);
+        for (int j = 0; j < missing.n; ++j) bit_array_set(rec->bits.missing, (size_t)missing.v[j]);
+        hap_lists_free(&lists);
+        free(missing.v);
     }
-    free(lists);
 }
 
 void gt_rec_free(gt_rec *rec) {
     marker_free(&rec->marker);
-    free(rec->missing);
-    if (rec->hap_lists != NULL) {
-        for (int a = 0; a < marker_n_alleles(&rec->marker); ++a) free(rec->hap_lists[a]);
+    if (rec->kind == GT_BIT_ARRAY) {
+        free(rec->bits.alleles);
+        free(rec->bits.missing);
+    } else {
+        hap_lists_free(&rec->low_maf.lists);
+        free(rec->low_maf.missing.v);
     }
-    free(rec->hap_lists);
-    free(rec->hap_list_len);
-    free(rec->allele_bits);
-    free(rec->missing_bits);
     memset(rec, 0, sizeof *rec);
 }
 
@@ -120,19 +108,16 @@ void gt_rec_release(gt_rec *rec) {
 int gt_rec_get(const gt_rec *rec, int hap) {
     if (hap < 0 || hap >= rec->n_haps) util_exit("java.lang.IndexOutOfBoundsException: %d", hap);
     if (rec->kind == GT_BIT_ARRAY) {
-        if (bit_array_get(rec->missing_bits, (size_t)(hap >> 1))) return -1;
-        return allele_bits_get(rec->allele_bits, hap, rec->bits_per_allele);
+        if (bit_array_get(rec->bits.missing, (size_t)(hap >> 1))) return -1;
+        return allele_bits_get(rec->bits.alleles, hap, rec->bits.bits_per_allele);
     }
-    for (int a = 0; a < marker_n_alleles(&rec->marker); ++a) {
-        if (a != rec->major_allele && jarrays_search_int(rec->hap_lists[a], 0, rec->hap_list_len[a], hap) >= 0) return a;
-    }
-    return jarrays_search_int(rec->missing, 0, rec->n_missing, hap >> 1) >= 0 ? -1 : rec->major_allele;
+    int allele = hap_lists_get(&rec->low_maf.lists, hap);
+    if (allele != rec->low_maf.lists.major) return allele;
+    const int_list *missing = &rec->low_maf.missing;
+    return jarrays_search_int(missing->v, 0, missing->n, hap >> 1) >= 0 ? -1 : allele;
 }
 
 const char *gt_rec_class_name(const gt_rec *rec) {
-    switch (rec->kind) {
-        case GT_LOW_MAF_DIALLELIC: return "LowMafDiallelicGTRec";
-        case GT_LOW_MAF: return "LowMafGTRec";
-        default: return "BitArrayGTRec";
-    }
+    if (rec->kind == GT_BIT_ARRAY) return "BitArrayGTRec";
+    return marker_n_alleles(&rec->marker) == 2 ? "LowMafDiallelicGTRec" : "LowMafGTRec";
 }
