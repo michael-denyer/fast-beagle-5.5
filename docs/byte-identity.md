@@ -97,7 +97,7 @@ Beagle's output depends on the exact behaviour of Java library code. `src/jcompa
 
 ### Platforms
 
-`tests/check-local.sh` runs the lint hooks, then every check in `tests/gate-steps.sh` natively on macOS arm64 and again on Linux x86_64 in docker. The Linux leg uses the `eclipse-temurin:21-jdk` image with the distribution's gcc. The GitHub Actions workflow `.github/workflows/gate.yml` runs the same list on `ubuntu-latest` for pull requests, and on `ubuntu-latest` and `macos-latest` for pushes to `main`. Every oracle hash is the same on both platforms, because both run the same case table.
+`tests/check-local.sh` runs the lint hooks, then every check in `tests/gate-steps.sh` natively on macOS arm64 and again on Linux x86_64 in docker. The Linux leg uses the `eclipse-temurin:21-jdk` image with the distribution's gcc. The GitHub Actions workflow `.github/workflows/gate.yml` runs the same list on Linux x86_64 and macOS arm64 for pull requests, and on Linux x86_64 alone for pushes to `main` ([run the pre-merge gate](testing.md#run-the-pre-merge-gate)). Every oracle hash is the same on both platforms, because both run the same case table.
 
 The release workflow runs `tests/check-oracle.sh` on the binaries that users install: the conda package and the static binary, each on Linux x86_64, Linux arm64 and macOS arm64. [Releases](release.md) describes it.
 
@@ -105,7 +105,7 @@ The release workflow runs `tests/check-oracle.sh` on the binaries that users ins
 
 `tests/bench/bench.sh` runs the jar and fast-beagle on a 1000 Genomes chr20 imputation. The target has 321 samples at 15,879 markers, and the reference has 2,881 samples at 1,642,181 markers. The script records the output hash as `tests/check-oracle.sh` computes it. In the recorded run, all 6 Java runs and all 6 fast-beagle runs at 18 threads wrote hash `38d4ed96cec67a44`. [perf-baseline.md](perf-baseline.md) has the method, the machine and the timings.
 
-`tests/check-chr20.sh <dir>` runs fast-beagle alone on the same input at 18 threads and requires hash `38d4ed96cec67a44`. The `chr20` job in `.github/workflows/gate.yml` runs it on `ubuntu-latest` in the nightly and manual CI runs. The required `gate` job does not wait for it, so it never blocks a pull request.
+`tests/check-chr20.sh <dir>` runs fast-beagle alone on the same input at 18 threads and requires hash `38d4ed96cec67a44`. The `chr20` job in `.github/workflows/gate.yml` runs it on `ubuntu-24.04` in the nightly and manual CI runs. The required `gate` job does not wait for it, so it never blocks a pull request.
 
 ## Why identical output is possible
 
