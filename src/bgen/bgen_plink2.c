@@ -2,8 +2,9 @@
  * Copyright (C) 2005-2026 Shaun Purcell, Christopher Chang
  * Ported to C from PLINK 2.0 v2.0.0-a.7.8 plink2_import.cc (VCF dosage and
  * hardcall import), plink2_data.cc (ApplyHardCallThreshPhased),
- * plink2_pvar.cc (--extract-if-info), plink2_filter.cc (--maf) and
- * plink2_export.cc (--export bgen-1.2); modified 2026.
+ * plink2_pvar.cc (--extract-if-info), plink2_filter.cc (--maf),
+ * plink2_export.cc (--export bgen-1.2), plink2_common.cc (chromosome codes)
+ * and plink2_common.h (dosage units); modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
