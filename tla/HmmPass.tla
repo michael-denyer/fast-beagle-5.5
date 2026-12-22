@@ -162,7 +162,7 @@ BwdStep ==
     /\ UNCHANGED <<regime, types0, types, pc, s, snap, ran, swapHaps, nSwaps, rateSwaps, rateUnph,
                    outs, fc, fMiss, fUnph, hetR, missR, swaps>>
 
-(* bwd_finish returns; fwd_begin. *)
+(* run_bwd returns; fwd_begin. *)
 FwdBegin ==
     /\ pc = "bwd" /\ bc < 0
     /\ pc' = "fwd" /\ fc' = 0 /\ fMiss' = 0 /\ fUnph' = 0
@@ -202,7 +202,7 @@ FwdStep ==
     /\ fc' = fc + 1
     /\ UNCHANGED <<regime, types0, pc, s, snap, ran, rateSwaps, rateUnph, bc, bMiss, bUnph, hetW, missW>>
 
-(* fwd_finish returns; end_sample adds the sample's counts to the rate. *)
+(* run_fwd returns; end_sample adds the sample's counts to the rate. *)
 EndSample ==
     /\ pc = "fwd" /\ fc = N
     /\ rateSwaps' = rateSwaps + nSwaps
