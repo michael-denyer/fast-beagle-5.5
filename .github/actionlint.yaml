@@ -1,0 +1,7 @@
+# actionlint 1.7.12 reports a $/ reference to an action of this repository as
+# one with a missing ref (https://github.com/rhysd/actionlint/issues/711), and
+# zizmor requires the $/ form. Remove this once an actionlint release accepts it.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'specifying action "\$/.+" in invalid format because ref is missing'
