@@ -151,7 +151,7 @@ int main(int argc, char **argv) {
     /* Beagle checks the prefix before the window/overlap relation. */
     if (p.window < 1.1 * p.overlap)
         util_exit("ERROR: The \"window\" parameter must be at least 1.1 times the \"overlap\" parameter");
-    if (p.trace != NULL) trace_init(p.trace, outputs);
+    if (p.trace != NULL) trace_init(p.trace, run_outputs_open_trace, outputs);
     beagle_run run = {.p = &p};
     run_stats_open(&run.rs, &p, outputs, argv[0]);
     run_outputs_stage(outputs, &p);

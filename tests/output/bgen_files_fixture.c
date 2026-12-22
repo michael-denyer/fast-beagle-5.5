@@ -18,14 +18,20 @@ static void fail(void *arg) {
     util_exit("caught reader error");
 }
 
-static FILE *open_member(run_output_file file) {
-    const char *conflict;
-    return run_outputs_open_stream(outputs, file, &conflict);
+static void open_member(void *arg) {
+    run_output_file *file = arg;
+    run_outputs_open_stream(outputs, *file);
+}
+
+static bool can_open(run_output_file file) {
+    char *error = util_try(open_member, &file);
+    bool opened = error == NULL;
+    free(error);
+    return opened;
 }
 
 static void write_member(run_output_file file, const char *text) {
-    FILE *stream = open_member(file);
-    if (stream == NULL) util_exit("fixture open failed");
+    FILE *stream = run_outputs_open_stream(outputs, file);
     if (fputs(text, stream) == EOF || fclose(stream) != 0) util_exit("fixture write failed");
 }
 
@@ -37,7 +43,7 @@ static void *late_open(void *arg) {
     /* A completion notification during abort must not enable a new open. */
     run_outputs_complete_bgen(outputs);
     /* The cleanup removed the .info, and the .sample is still there. */
-    reopened = open_member(RUN_OUTPUT_INFO) != NULL || open_member(RUN_OUTPUT_SAMPLE) != NULL;
+    reopened = can_open(RUN_OUTPUT_INFO) || can_open(RUN_OUTPUT_SAMPLE);
     return NULL;
 }
 
@@ -70,8 +76,7 @@ int main(int argc, char **argv) {
     }
     if (aborting && pthread_create(&late_thread, NULL, late_open, NULL) != 0) return 2;
 
-    FILE *stream = open_member(RUN_OUTPUT_BGEN);
-    if (stream == NULL) return 2;
+    FILE *stream = run_outputs_open_stream(outputs, RUN_OUTPUT_BGEN);
     if (strcmp(mode, "caught") == 0) {
         char *error = util_try(fail, NULL);
         if (error == NULL || strcmp(error, "caught reader error") != 0) return 2;

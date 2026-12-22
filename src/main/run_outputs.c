@@ -17,6 +17,7 @@
 
 #include <htslib/hfile.h>
 #include <htslib/hts.h>
+#include <htslib/kstring.h>
 
 #include "blbutil/utilities.h"
 
@@ -433,6 +434,14 @@ fail:
     return -1;
 }
 
+/* The util_exit message for a file that did not open. conflict is the path it aliases, or NULL. */
+static char *open_error(const char *kind, const char *path, const char *conflict) {
+    kstring_t error = {0, 0, NULL};
+    if (conflict) ksprintf(&error, PROGRAM ": %s file %s aliases %s", kind, path, conflict);
+    else ksprintf(&error, "Error opening %s", path);
+    return error.s;
+}
+
 static bool truncate_output(int fd, const struct stat *st) {
     return !S_ISREG(st->st_mode) || ftruncate(fd, 0) == 0;
 }
@@ -452,8 +461,7 @@ int run_outputs_open_vcf(const run_outputs *out) {
     const char *path = out->paths[RUN_OUTPUT_VCF], *conflict;
     struct stat st;
     int fd = open_fd(out, run_outputs_work_path(out, RUN_OUTPUT_VCF), RUN_OUTPUT_VCF, &conflict, &st);
-    if (conflict) util_exit(PROGRAM ": output file %s aliases %s", path, conflict);
-    if (fd < 0) util_exit("Error opening %s", path);
+    if (fd < 0) util_exit("%s", open_error("output", path, conflict));
     /* Direct writes invalidate the index here. Staged replacements move
      * it aside only when publishing the new VCF. */
     const char *index = out->paths[RUN_OUTPUT_TBI];
@@ -475,12 +483,18 @@ static FILE *open_stream(const run_outputs *out, const char *path, run_output_fi
     return fp;
 }
 
-FILE *run_outputs_open_stream(const run_outputs *out, run_output_file file, const char **conflict) {
-    return open_stream(out, run_outputs_work_path(out, file), file, conflict);
+FILE *run_outputs_open_stream(const run_outputs *out, run_output_file file) {
+    const char *conflict;
+    FILE *fp = open_stream(out, run_outputs_work_path(out, file), file, &conflict);
+    if (fp == NULL) util_exit("%s", open_error("output", out->paths[file], conflict));
+    return fp;
 }
 
-FILE *run_outputs_open_trace(const run_outputs *out, const char *path, const char **conflict) {
-    return open_stream(out, path, RUN_OUTPUT_COUNT, conflict);
+FILE *run_outputs_open_trace(const void *arg, const char *path, char **error) {
+    const char *conflict;
+    FILE *fp = open_stream(arg, path, RUN_OUTPUT_COUNT, &conflict);
+    if (fp == NULL) *error = open_error("trace", path, conflict);
+    return fp;
 }
 
 void run_outputs_free(run_outputs *out) {
