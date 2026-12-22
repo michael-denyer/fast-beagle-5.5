@@ -64,7 +64,8 @@ void gt_rec_parse(gt_rec *rec, const char *line, size_t len, const vcf_header *h
         rec->low_maf.missing = missing;
     } else {
         rec->kind = GT_BIT_ARRAY;
-        int bpa = rec->bits.bits_per_allele = marker_bits_per_allele(&rec->marker);
+        int bpa = marker_bits_per_allele(&rec->marker);
+        rec->bits.bits_per_allele = bpa;
         rec->bits.alleles = bit_array_new((size_t)rec->n_haps * (size_t)bpa);
         rec->bits.missing = bit_array_new((size_t)smp->n);
         for (int a = 0; a < n_alleles; ++a) {

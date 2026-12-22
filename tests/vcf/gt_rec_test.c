@@ -37,18 +37,14 @@ static void fill(int *alleles, int allele) {
     for (int h = 0; h < N_HAPS; ++h) alleles[h] = allele;
 }
 
-static void put_allele(int allele, kstring_t *s) {
-    if (allele == MISSING) kputc('.', s);
-    else kputw(allele, s);
-}
-
 /* A phased record with these alleles. alt is the ALT field. */
 static kstring_t line_of(const char *alt, const int *alleles) {
     kstring_t s = {0, 0, NULL};
     ksprintf(&s, "1\t100\t.\tA\t%s\t.\t.\t.\tGT", alt);
     for (int h = 0; h < N_HAPS; ++h) {
         kputc(h % 2 == 0 ? '\t' : '|', &s);
-        put_allele(alleles[h], &s);
+        if (alleles[h] == MISSING) kputc('.', &s);
+        else kputw(alleles[h], &s);
     }
     return s;
 }
@@ -91,7 +87,9 @@ static void check_targets(void) {
     check_target("BitArrayGTRec", "C", alleles);
     alleles[0] = alleles[1] = alleles[130] = alleles[131] = alleles[N_HAPS - 2] = alleles[N_HAPS - 1] = MISSING;
     check_target("BitArrayGTRec", "C", alleles);
-    for (int h = 0; h < N_HAPS; ++h) alleles[h] = alleles[h] == MISSING ? MISSING : h % 5;
+    for (int h = 0; h < N_HAPS; ++h) {
+        if (alleles[h] != MISSING) alleles[h] = h % 5;
+    }
     check_target("BitArrayGTRec", "C,G,T,AA", alleles);
     puts("PASS bit-array target records return every allele");
 }
