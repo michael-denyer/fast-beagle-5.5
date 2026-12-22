@@ -180,10 +180,7 @@ static void read_header(bref3_it *it, const str_set *exclude_samples) {
 }
 
 static void buf_add(bref3_it *it, ref_gt_rec *rec) {
-    if (it->buf_n == it->buf_cap) {
-        it->buf_cap = it->buf_cap == 0 ? 512 : 2 * it->buf_cap;
-        it->buf = util_realloc(it->buf, (size_t)it->buf_cap * sizeof *it->buf);
-    }
+    it->buf = util_grow(it->buf, it->buf_n, &it->buf_cap, 512, sizeof *it->buf);
     it->buf[it->buf_n++] = rec;
 }
 

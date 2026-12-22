@@ -43,6 +43,17 @@ int main(void) {
     free(nested);
     puts("PASS nested util_try unwinds inner then outer frame");
 
+    const int caps[] = {3, 3, 3, 6, 6, 6, 12};
+    int *v = NULL, cap = 0;
+    for (int j = 0; j < 7; ++j) {
+        v = util_grow(v, j, &cap, 3, sizeof *v);
+        v[j] = j;
+        assert(cap == caps[j]);
+    }
+    for (int j = 0; j < 7; ++j) assert(v[j] == j);
+    free(v);
+    puts("PASS util_grow doubles a full array and keeps its elements");
+
     int fds[2];
     assert(pipe(fds) == 0);
     fflush(stdout);

@@ -30,10 +30,7 @@ typedef struct {
 } rec_batch;
 
 static void append(rec_batch *q, ref_gt_rec *rec) {
-    if (q->n == q->cap) {
-        q->cap = q->cap == 0 ? 64 : 2 * q->cap;
-        q->v = util_realloc(q->v, (size_t)q->cap * sizeof *q->v);
-    }
+    q->v = util_grow(q->v, q->n, &q->cap, 64, sizeof *q->v);
     q->v[q->n++] = rec;
 }
 

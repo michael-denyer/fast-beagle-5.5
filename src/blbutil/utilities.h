@@ -44,6 +44,8 @@ _Noreturn void util_oom(void);
 
 void *util_malloc(size_t size);
 void *util_realloc(void *p, size_t size);
+/* Returns v, which holds n elements, with room for one more. A full array doubles *cap, starting at first. */
+void *util_grow(void *v, int n, int *cap, int first, size_t size);
 char *util_strndup(const char *s, size_t n);
 
 /* A qsort comparator for ascending ints. */
