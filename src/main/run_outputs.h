@@ -27,15 +27,15 @@ void run_outputs_stage(run_outputs *out, const par *p);
 void run_outputs_publish(run_outputs *out);
 const char *run_outputs_work_path(const run_outputs *out, run_output_file file);
 /* Open and check the actual destination before truncation. Direct VCF
- * writes invalidate the old index. Stream opens return NULL on error and set
- * conflict to the borrowed path that aliases this output, if any. A BGEN
+ * writes invalidate the old index. A failed open calls util_exit. A BGEN
  * file written in place is removed unless run_outputs_complete_bgen runs
  * first, and cannot be opened after the removal. */
 int run_outputs_open_vcf(const run_outputs *out);
-FILE *run_outputs_open_stream(const run_outputs *out, run_output_file file, const char **conflict);
+FILE *run_outputs_open_stream(const run_outputs *out, run_output_file file);
 /* After every BGEN file is written and closed. */
 void run_outputs_complete_bgen(const run_outputs *out);
-FILE *run_outputs_open_trace(const run_outputs *out, const char *path, const char **conflict);
+/* A trace_opener whose arg is the run_outputs. */
+FILE *run_outputs_open_trace(const void *arg, const char *path, char **error);
 void run_outputs_free(run_outputs *out);
 
 #endif

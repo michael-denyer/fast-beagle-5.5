@@ -8,10 +8,10 @@
 #include <string.h>
 
 #include "blbutil/utilities.h"
-#include "main/run_outputs.h"
 
 static const char *trace_dir;
-static const run_outputs *trace_outputs;
+static trace_opener *open_seam;
+static const void *open_seam_arg;
 static struct {
     char *name;
     FILE *out;
@@ -21,8 +21,9 @@ static int n_seams, seams_cap;
  * and each line are written under one lock. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-void trace_init(const char *dir, const run_outputs *outputs) {
-    trace_outputs = outputs;
+void trace_init(const char *dir, trace_opener *opener, const void *arg) {
+    open_seam = opener;
+    open_seam_arg = arg;
     trace_dir = dir;
 }
 
@@ -41,12 +42,11 @@ static FILE *seam_file(const char *seam) {
     size_t size = strlen(trace_dir) + strlen(seam) + sizeof "/.txt";
     char *path = util_malloc(size);
     snprintf(path, size, "%s/%s.txt", trace_dir, seam);
-    const char *conflict;
-    FILE *out = run_outputs_open_trace(trace_outputs, path, &conflict);
+    char *error;
+    FILE *out = open_seam(open_seam_arg, path, &error);
     if (out == NULL) {
         pthread_mutex_unlock(&lock);   /* util_exit can return to a util_try */
-        if (conflict) util_exit(PROGRAM ": trace file %s aliases %s", path, conflict);
-        util_exit("Error opening %s", path);
+        util_exit("%s", error);
     }
     free(path);
     seams[n_seams].name = util_strndup(seam, strlen(seam));
