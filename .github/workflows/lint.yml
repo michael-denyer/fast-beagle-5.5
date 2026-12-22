@@ -15,27 +15,16 @@ concurrency:
 
 jobs:
   prek:
-    # The MACOS_RUNNER condition of the check job in gate.yml; keep the two in step.
-    runs-on: >-
-      ${{ vars.MACOS_RUNNER != '' && (
-      contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.repository_owner)) &&
-      fromJSON(vars.MACOS_RUNNER) || 'macos-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       # Runs every hook in .pre-commit-config.yaml, so CI and local runs share one config.
-      # On a self-hosted runner the cache would upload that account's whole
-      # prek store, other projects' hooks included, to this public
-      # repository's Actions cache, so the cache and verbose log stay off there.
       - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2  # v3.1.2
         with:
           prek-version: 0.5.3
-          cache: ${{ runner.environment == 'github-hosted' }}
-          show-verbose-logs: ${{ runner.environment == 'github-hosted' }}
 
   # The checks in .clang-tidy over src/, with Ubuntu 24.04's clang-tidy 18.
   clang-tidy:
