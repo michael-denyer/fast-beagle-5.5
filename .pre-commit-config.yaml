@@ -58,3 +58,9 @@ repos:
         language: script
         files: ^(CITATION\.cff|release/conda/recipe\.yaml|release/check-version\.sh)$
         pass_filenames: false
+      - id: doc-targets
+        name: The docs name only make check targets that exist
+        entry: tests/check-doc-targets.sh
+        language: script
+        files: (^Makefile|\.md|_test\.c|^tests/check-doc-targets\.sh)$
+        pass_filenames: false

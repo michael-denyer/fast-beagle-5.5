@@ -35,7 +35,13 @@ JCOMPAT_FIXTURES := random math numbers utf8 parse parseint pqueue search
 LIBDEFLATE_OBJ := $(patsubst %.c,build/obj/%.o,$(wildcard third_party/libdeflate/lib/*.c third_party/libdeflate/lib/*/*.c))
 BEAGLE_OBJ := $(sort $(patsubst src/%.c,build/obj/%.o,$(wildcard src/*/*.c)) $(JCOMPAT_OBJ) $(LIBDEFLATE_OBJ))
 
-.PHONY: all install check-jcompat check-bgen-unit check-records check-bgen-files check-vcf-index check-tbi check-tracker check-tracker-model check-oom check-interval check-markers check-line-reader check-block-reader check-gt-rec check-sliding-window check-hmm-updater check-state-probs check-pbwt-neighbors check-pbwt-storage check-snv-perms check-security check-security-refusals check-piece-size java-trace clean
+# Every tests/<package>/<name>_test.c is a unit test, with no entry here or in
+# any script. `make check-unit` runs them all, and
+# `make check-<package>/<name>_test` runs one.
+UNIT_CHECKS := $(patsubst tests/%.c,check-%,$(sort $(wildcard tests/*/*_test.c)))
+TEST_BINS := $(patsubst tests/%.c,build/%,$(wildcard tests/*/*_test.c tests/*/*_fixture.c))
+
+.PHONY: all install check-jcompat check-unit $(UNIT_CHECKS) check-records check-bgen-files check-tbi check-tracker-model check-piece-size java-trace clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: build/beagle
@@ -62,7 +68,7 @@ build/obj/%.o: src/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
--include $(BEAGLE_OBJ:.o=.d) build/obj-piece1/imp/imputed_writer.d
+-include $(BEAGLE_OBJ:.o=.d) build/obj-piece1/imp/imputed_writer.d $(TEST_BINS:%=%.d)
 
 # build/beagle with one reference marker per imputation work item, in its own
 # object directory so that build/beagle keeps the default.
@@ -76,54 +82,43 @@ build/beagle-piece1: $(filter-out build/obj/imp/imputed_writer.o,$(BEAGLE_OBJ)) 
 check-piece-size: build/beagle build/beagle-piece1
 	tests/check-piece-size.sh build/beagle build/beagle-piece1
 
-build/jcompat/%_fixture: tests/jcompat/%_fixture.c $(JCOMPAT_OBJ)
+# The program without its main. The linker takes a member only for a symbol that
+# is still undefined, so a test that includes a .c file gets no second copy.
+build/libbeagle.a: $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(TEST_BINS): build/%: tests/%.c build/libbeagle.a Makefile
 	@mkdir -p $(@D)
-	$(LINK)
+	$(CC) $(CFLAGS) $(LDFLAGS) -MMD -MP -MF $@.d -MT $@ -o $@ $< build/libbeagle.a -lhts $(LDLIBS)
 
-build/jcompat/pqueue_fixture: build/obj/beagleutil/comp_hap_queue.o build/obj/blbutil/utilities.o
+check-unit: $(UNIT_CHECKS)
 
-check-bgen-unit: build/bgen/quantise_test build/bgen/info_test build/bgen/pack_test
-	./build/bgen/quantise_test
-	./build/bgen/info_test
-	./build/bgen/pack_test
+$(UNIT_CHECKS): check-%: build/%
+	@$(UNIT_ENV) ./$< $(UNIT_ARGS) || { echo "FAIL unit $*"; exit 1; }
+	@echo "PASS unit $*"
 
-build/bgen/%_test: tests/bgen/%_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
+# Sanitizer options, which other builds ignore. oom_test needs an oversize
+# request to return NULL, and reads stderr, so AddressSanitizer's warning about
+# that request goes to a file. In refusals_test, util_exit leaves memory
+# allocated by design.
+check-blbutil/oom_test: UNIT_ENV = ASAN_OPTIONS=allocator_may_return_null=1:log_path=build/blbutil/oom_test.asan TSAN_OPTIONS=allocator_may_return_null=1
+check-security/refusals_test: UNIT_ENV = ASAN_OPTIONS=detect_leaks=0
+
+# vcf_index_test writes its synthetic VCFs to the directory it is given.
+check-output/vcf_index_test: UNIT_ARGS = build/output/vcf-index
+check-output/vcf_index_test: | build/output/vcf-index
+build/output/vcf-index:
+	mkdir -p $@
 
 check-records: build/output/record_fixture
 	python3 -B tests/check_records.py
 
-build/output/record_fixture: tests/output/record_fixture.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
 check-bgen-files: build/output/bgen_files_fixture
 	python3 -B tests/check_bgen_files.py
 
-build/output/bgen_files_fixture: tests/output/bgen_files_fixture.c build/obj/main/run_outputs.o build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-vcf-index: build/output/vcf_index_test
-	@mkdir -p build/output/vcf-index
-	./build/output/vcf_index_test build/output/vcf-index
-
-build/output/vcf_index_test: tests/output/vcf_index_test.c build/obj/main/vcf_index.o build/obj/blbutil/str_set.o \
-        build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
-
 check-tbi: build/beagle build/output/vcf_index_test
 	tests/check-tbi.sh
-
-check-tracker: build/beagleutil/tracker_test
-	./build/beagleutil/tracker_test
-
-build/beagleutil/tracker_test: tests/beagleutil/tracker_test.c build/obj/beagleutil/comp_hap_queue.o \
-        build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
 
 # tests/check_tracker_model.py loads this library through ctypes. The gate
 # passes --examples 2000 --random in TRACKER_MODEL_ARGS on its random runs.
@@ -137,120 +132,6 @@ $(TRACKER_FFI): tests/beagleutil/tracker_ffi.c src/beagleutil/comp_hap_queue.c \
         src/jcompat/jrandom.h Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(filter %.c,$^)
-
-check-oom: build/blbutil/oom_test
-	./build/blbutil/oom_test
-
-build/blbutil/oom_test: tests/blbutil/oom_test.c build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-interval: build/vcf/interval_it_test
-	./build/vcf/interval_it_test
-
-check-markers: build/vcf/markers_test
-	./build/vcf/markers_test
-
-build/vcf/markers_test: tests/vcf/markers_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-hmm-updater: build/phase/hmm_updater_test
-	./build/phase/hmm_updater_test
-
-build/phase/hmm_updater_test: tests/phase/hmm_updater_test.c build/obj/phase/hmm_updater.o
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-state-probs: build/imp/state_probs_test
-	./build/imp/state_probs_test
-
-build/imp/state_probs_test: tests/imp/state_probs_test.c src/imp/imp_ls.c $(filter-out build/obj/main/main.o build/obj/imp/imp_ls.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/imp/imp_ls.c,$^) -lhts $(LDLIBS)
-
-check-pbwt-neighbors: build/phase/pbwt_neighbors_test
-	./build/phase/pbwt_neighbors_test
-
-build/phase/pbwt_neighbors_test: tests/phase/pbwt_neighbors_test.c src/phase/pbwt_phase_ibs.c $(filter-out build/obj/main/main.o build/obj/phase/pbwt_phase_ibs.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/phase/pbwt_phase_ibs.c,$^) -lhts $(LDLIBS)
-
-check-pbwt-storage: build/phase/pbwt_storage_test
-	./build/phase/pbwt_storage_test
-
-build/phase/pbwt_storage_test: tests/phase/pbwt_storage_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-line-reader: build/blbutil/line_reader_test
-	./build/blbutil/line_reader_test
-
-build/blbutil/line_reader_test: tests/blbutil/line_reader_test.c build/obj/blbutil/line_reader.o \
-        build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-block-reader: build/vcf/block_reader_test
-	./build/vcf/block_reader_test
-
-check-gt-rec: build/vcf/gt_rec_test
-	./build/vcf/gt_rec_test
-
-build/vcf/gt_rec_test: tests/vcf/gt_rec_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-sliding-window: build/vcf/sliding_window_test
-	./build/vcf/sliding_window_test
-
-build/vcf/sliding_window_test: tests/vcf/sliding_window_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
-check-snv-perms: build/vcf/snv_perms_test
-	./build/vcf/snv_perms_test
-
-check-security: build/security/imp_ibs_test build/security/window_writer_test build/security/security_test
-	./build/security/imp_ibs_test
-	./build/security/window_writer_test
-	./build/security/security_test
-
-check-security-refusals: build/security/refusals_test
-	./build/security/refusals_test
-
-build/security/imp_ibs_test: tests/security/imp_ibs_test.c src/imp/imp_ibs.c $(filter-out build/obj/main/main.o build/obj/imp/imp_ibs.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/imp/imp_ibs.c,$^) -lhts $(LDLIBS)
-
-build/security/window_writer_test: tests/security/window_writer_test.c src/main/window_writer.c $(filter-out build/obj/main/main.o build/obj/main/window_writer.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/main/window_writer.c,$^) -lhts $(LDLIBS)
-
-build/security/security_test: tests/security/security_test.c $(filter-out build/obj/main/main.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(LINK)
-
-build/security/refusals_test: tests/security/refusals_test.c src/bref/bref3_it.c $(filter-out build/obj/main/main.o build/obj/bref/bref3_it.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/bref/bref3_it.c,$^) -lhts $(LDLIBS)
-
-# The scheduling test includes the implementation to interpose unlock.
-# It links the engine without main.o, since the test defines its own main.
-build/vcf/block_reader_test: tests/vcf/block_reader_test.c src/vcf/block_reader.c $(filter-out build/obj/main/main.o build/obj/vcf/block_reader.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/vcf/block_reader.c,$^) -lhts $(LDLIBS)
-
-# The table test includes the implementation to read its static table.
-build/vcf/snv_perms_test: tests/vcf/snv_perms_test.c src/vcf/marker.c $(filter-out build/obj/main/main.o build/obj/vcf/marker.o,$(BEAGLE_OBJ))
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out src/vcf/marker.c,$^) -lhts $(LDLIBS)
-
-build/vcf/interval_it_test: tests/vcf/interval_it_test.c build/obj/vcf/interval_it.o \
-        build/obj/beagleutil/chrom_interval.o build/obj/beagleutil/chrom_ids.o build/obj/blbutil/str_set.o \
-        build/obj/blbutil/utilities.o $(JCOMPAT_OBJ)
-	@mkdir -p $(@D)
-	$(LINK)
 
 build/jcompat/classes/JcompatFixtures.class: tests/jcompat/JcompatFixtures.java
 	@mkdir -p $(@D)
