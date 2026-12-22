@@ -1,6 +1,6 @@
 # Input
 
-- Source: `src/main/window_writer.c` of fast-beagle 5.5 on branch `prove-vcf-writer`: `origin/main` at `3b892268ebccbf2e8f2a060cdde15383c0a79119` plus the uncommitted ALT `.` fix (`put_missing_allele_fields`), sha256 `68245688b9d0a5f1e995f4149529cf87347b3e5a511ad8ff3321333d3247e454`. An unchanged copy is in this folder.
+- Source: `src/main/window_writer.c` of fast-beagle 5.5 on branch `prove-vcf-writer`: `origin/main` at `3b892268ebccbf2e8f2a060cdde15383c0a79119` plus the uncommitted ALT `.` fix (`put_missing_allele_fields`), sha256 `68245688b9d0a5f1e995f4149529cf87347b3e5a511ad8ff3321333d3247e454`. Commit `726ec2f56a907a60304c9cda7b928968b77e18fb` holds the same bytes; `git show 726ec2f56a907a60304c9cda7b928968b77e18fb:src/main/window_writer.c` prints them.
 - Entry: `add_diploid` (static), reached through the public `window_writer_rec_probs` for a diploid sample of a dosage record (`OUT_GENOTYPED` or `OUT_IMPUTED`). Callees: `scale`, `max_index`, `ds`, `put_sep`, `put_missing_allele_fields`, `fold_probs` (trace only), `bgen_rec_set_*` (BGEN output only), and the strings `ww->hom_ref[n]` built once by `hom_ref_fields` in `window_writer_open`.
 - Question: for every marker (n ≥ 1), does one diploid sample's text in the VCF sample column line up with the record's FORMAT column? On the unfixed source, `../add_diploid-layout` refutes this at n = 1 and `../add_diploid-layout-multiallelic` proves it for n ≥ 2.
 

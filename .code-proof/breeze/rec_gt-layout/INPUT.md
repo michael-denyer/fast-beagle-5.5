@@ -1,6 +1,6 @@
 # Input
 
-- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. An unchanged copy is in this folder.
+- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. `git show 3b892268ebccbf2e8f2a060cdde15383c0a79119:src/main/window_writer.c` prints it.
 - Entry: the phased-record path for one marker: `window_writer_open`'s `n_haps` loop (`window_writer.c:260-261`), `window_writer_rec_begin(..., OUT_PHASED)` (`:321-345`), `phased_build`'s sample loop (`:487-492`) calling the public `window_writer_rec_gt` (`:356-367`), and the consistency check at the top of `encode` (`:379-380`).
 - Question: does each sample print its GT with exactly its ploidy (`a1|a2` when diploid, `a1` when haploid), one field per sample, and does the record pass `encode`'s `n_samples`/`hap_cnt` check?
 

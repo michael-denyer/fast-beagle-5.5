@@ -244,6 +244,10 @@ CLANG_TIDY=clang-tidy-18 tests/check-clang-tidy.sh
 
 [tla/CompHapTracker.tla](../tla/CompHapTracker.tla) is the composite-haplotype tracker of `src/beagleutil/comp_hap_queue.c` with its array heap, for up to 5 haplotypes and 4 states, with and without the staleness rule. The callers' pattern is the environment: steps that never decrease, seeding only into an empty tracker, and a clear before each target. It checks that the queue never holds more than `max_states` segments and holds exactly `segs[0, size)`, that the heap stays ordered on its stored keys, and that outside seeding the map holds a step exactly for the queued haplotypes. It checks that a stored key never runs ahead of its haplotype's last IBS step, that a retired segment always has the least true step in the queue despite the lazy repair, that observing a tracked haplotype changes no segment, and that `update_head_of_q` returns. Equal keys leave in the order of the C heap, whose sift loops match `java.util.PriorityQueue`.
 
+## Proof records
+
+[.code-proof/](../.code-proof/README.md) holds five Lean proof runs on `src/main/window_writer.c`. They are a historical record. No gate step reruns them, and each covers only the commit its README lists, not later versions of the file. One of them, `add_diploid-layout`, refutes code that has since been fixed.
+
 ## Stateful test of the tracker
 
 `make check-tracker-model` runs `tests/check_tracker_model.py`, a [Hypothesis](https://hypothesis.readthedocs.io/) stateful test. Where `tla/CompHapTracker.tla` checks a model of the tracker, this test checks the C code itself. Hypothesis sends the real `comp_hap_tracker` in `src/beagleutil/comp_hap_queue.c` sequences of up to 20 observations and clears, with 6 haplotypes, `max_states=3` and `min_steps=3`. Steps never decrease and restart at 0 after a clear, as they do in the callers. A model written from the contract in `comp_hap_queue.h` predicts each observation's change:

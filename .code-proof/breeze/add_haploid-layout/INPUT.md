@@ -1,6 +1,6 @@
 # Input
 
-- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. An unchanged copy is in this folder.
+- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. `git show 3b892268ebccbf2e8f2a060cdde15383c0a79119:src/main/window_writer.c` prints it.
 - Entry: `add_haploid` (static, `window_writer.c:131-158`), reached through the public `window_writer_rec_probs` for a haploid sample (`!samples->is_diploid[i]`) of a dosage record (`OUT_GENOTYPED` or `OUT_IMPUTED`). Callees: `scale`, `max_index`, `ds`, `put_sep`, `fold_probs` (trace only), `bgen_rec_set_probs` (BGEN output only).
 - Question: for every marker (n ≥ 1, ALT `.` included), does one haploid sample's text in the VCF sample column line up with the record's FORMAT column?
 
