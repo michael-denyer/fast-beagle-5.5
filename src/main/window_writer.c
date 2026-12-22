@@ -18,10 +18,28 @@
 #include <string.h>
 #include <time.h>
 
+#include <htslib/bgzf.h>
+
+#include "bgen/bgen_writer.h"
 #include "blbutil/parallel.h"
 #include "blbutil/trace.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jnum.h"
+#include "main/vcf_index.h"
+
+struct window_writer {
+    BGZF *out;
+    const char *path;   /* borrowed from the run outputs */
+    const samples *samples;
+    kstring_t line;
+    bgen_writer *bgen;   /* NULL without bgen= */
+    vcf_index *index;    /* NULL without tbi=true */
+    uint64_t n_written;  /* uncompressed bytes */
+    bool ap, gp;
+    int n_haps;
+    int nthreads;
+    kstring_t hom_ref[5];
+};
 
 /* ImputedRecBuilder.DS_VALS ("#.##" of j/100) and R2_VALS ("0.00" where
  * DS_VALS is not 4 characters long). */
@@ -265,21 +283,15 @@ static void write_line(window_writer *ww) {
     ww->line.l = 0;
 }
 
-void window_writer_open(window_writer *ww, const par *p, const run_outputs *out, const samples *s) {
+window_writer *window_writer_open(const par *p, const run_outputs *out, const samples *s) {
     static pthread_once_t tables_once = PTHREAD_ONCE_INIT;
     pthread_once(&tables_once, init_tables);
-    ww->samples = s;
-    ww->ap = p->ap;
-    ww->gp = p->gp;
-    ww->nthreads = p->nthreads;
-    ww->n_haps = 0;
+    window_writer *ww = util_malloc(sizeof *ww);
+    *ww = (window_writer){.samples = s, .ap = p->ap, .gp = p->gp, .nthreads = p->nthreads};
     for (int j = 0; j < s->n; ++j) ww->n_haps += s->is_diploid[j] ? 2 : 1;
-    for (int j = 0; j < 5; ++j) ww->hom_ref[j] = (kstring_t){0};
     hom_ref_fields(ww->hom_ref, p->ap, p->gp);
-    ww->line = (kstring_t){0, 0, NULL};
     ww->bgen = p->bgen != BGEN_NONE ? bgen_writer_open(p, out, s) : NULL;
     ww->path = run_outputs_path(out, RUN_OUTPUT_VCF);
-    ww->n_written = 0;
     ww->out = bgzf_dopen(run_outputs_open_vcf(out), "w");
     if (ww->out == NULL) util_exit("Error opening %s", ww->path);
     if (p->nthreads > 1 && bgzf_mt(ww->out, p->nthreads, 256) != 0) util_exit("Error opening %s", ww->path);
@@ -323,6 +335,7 @@ void window_writer_open(window_writer *ww, const par *p, const run_outputs *out,
     write_line(ww);
     ww->index = p->tbi ? vcf_index_new(run_outputs_work_path(out, RUN_OUTPUT_VCF),
             run_outputs_work_path(out, RUN_OUTPUT_TBI), ww->n_written) : NULL;
+    return ww;
 }
 
 void window_writer_begin_window(window_writer *ww, const window *w) {
@@ -527,4 +540,5 @@ void window_writer_close(window_writer *ww) {
     if (ww->bgen != NULL) bgen_writer_close(ww->bgen);
     for (int j = 0; j < 5; ++j) free(ww->hom_ref[j].s);
     free(ww->line.s);
+    free(ww);
 }

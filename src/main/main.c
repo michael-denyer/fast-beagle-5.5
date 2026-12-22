@@ -41,7 +41,7 @@ static bool targ_is_phased(const window *w) {
 typedef struct {
     const par *p;
     sliding_window *sw;
-    window_writer ww;
+    window_writer *ww;
     run_stats rs;
 } beagle_run;
 
@@ -131,12 +131,12 @@ static void phase_window(beagle_run *run, const fixed_phase_data *fpd, int64_t s
         imp_data id;
         imp_data_init(&id, p, w, sliding_window_targ_samples(run->sw), phased, sliding_window_gen_map(run->sw));
         state_probs *sp = imp_ls_state_probs(&id, p);
-        imputed_writer_print(&run->ww, &id, sp, p, w->indices.prev_splice, w->indices.next_splice);
+        imputed_writer_print(run->ww, &id, sp, p, w->indices.prev_splice, w->indices.next_splice);
         state_probs_free(sp);
         imp_data_free(&id);
         run_stats_imputation(&run->rs, run_stats_nanos() - t0);
     } else {
-        window_writer_print_phased(&run->ww, w, w->indices.targ_prev_splice, w->indices.targ_next_splice, phased);
+        window_writer_print_phased(run->ww, w, w->indices.targ_prev_splice, w->indices.targ_next_splice, phased);
     }
     set_phased_overlap(next, w, phased);
     stage2_haps_free(&s2);
@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     run_stats_open(&run.rs, &p, outputs, argv[0]);
     run_outputs_stage(outputs, &p);
     run.sw = sliding_window_open(&p);
-    window_writer_open(&run.ww, &p, outputs, sliding_window_targ_samples(run.sw));
+    run.ww = window_writer_open(&p, outputs, sliding_window_targ_samples(run.sw));
     jrandom rand;
     jrandom_init(&rand, p.seed);
     phased_overlap overlap = {0, 0, NULL};
@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
         run_stats_sample_summary(&run.rs, sliding_window_n_ref_samples(run.sw), sliding_window_targ_samples(run.sw)->n);
     }
     for (; w != NULL; w = sliding_window_next(run.sw)) {
-        window_writer_begin_window(&run.ww, w);
+        window_writer_begin_window(run.ww, w);
         fixed_phase_data fpd;
         fixed_phase_data_init(&fpd, &p, sliding_window_gen_map(run.sw), w, overlap.n_markers,
                 (const int *const *)overlap.alleles);
@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
         window_free(w);
     }
     phased_overlap_free(&overlap);
-    window_writer_close(&run.ww);   /* before the samples it holds are freed */
+    window_writer_close(run.ww);   /* before the samples it holds are freed */
     run_outputs_publish(outputs);
     run_stats_close(&run.rs, sliding_window_cum_targ_markers(run.sw), sliding_window_cum_markers(run.sw));
     sliding_window_close(run.sw);
