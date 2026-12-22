@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "blbutil/utilities.h"
 #include "vcf/gt_rec.h"
@@ -76,6 +77,7 @@ static void check_window(const window *w, int index, bool last, int chrom, int n
 }
 
 int main(void) {
+    alarm(60);  /* a broken hand-over blocks for ever */
     char *lines[] = {"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2"};
     const char *first = "1\t100000\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|1";
     vcf_header_init(&header, "test.vcf", lines, 1, first, strlen(first), NULL);
@@ -130,10 +132,12 @@ int main(void) {
     w = sliding_window_next(sw);
     check_window(w, 1, false, 0, 2, 0, 0, 2, 2, 100000, 500000);
     window_free(w);
-    /* The reader is making window 2, or has made it, once it has every record. */
+    /* The reader is making window 2, or has made it, once it has every record.
+     * LeakSanitizer (tests/check-sanitizers.sh) reports a window that close
+     * does not free. */
     while (atomic_load(&src.n_read) < 4) sched_yield();
     sliding_window_close(sw);
-    puts("PASS close frees the window read ahead");
+    puts("PASS close returns while the reader is a window ahead");
 
     vcf_header_free(&header);
     return 0;

@@ -11,6 +11,7 @@
  */
 #include "vcf/sliding_window.h"
 
+#include <assert.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -318,6 +319,7 @@ static _Noreturn void empty_window_error(int chrom, int32_t end_pos, const ref_l
 
 /* RefTargSlidingWindow.Reader: one window of matched target and reference records. */
 static window *next_ref_window(sliding_window *sw) {
+    assert(sw->next_ref != NULL);  /* read_windows stops after the window that reads the last record */
     int chrom = sw->next_targ->marker.chrom_index;
     /* advanceRefItToChrom */
     while (sw->next_ref != NULL && sw->next_ref->marker.chrom_index != chrom && ref_has_next(sw)) {
