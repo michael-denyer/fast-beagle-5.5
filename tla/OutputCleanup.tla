@@ -64,7 +64,7 @@ VARIABLES
     pass,       \* remove_work's completed passes
     proc,       \* "running", or how the process ended: "exit0", "exit1" or "signal"
     signal,     \* a signal has arrived, and stays blocked until await_interrupt takes it
-    exiting,    \* util_exit's exiting flag
+    exiting,    \* util_exit's exiting flag, which await_interrupt sets too
     finished,   \* bgen_files.c's finished flag
     dir,        \* the private directory exists
     oldLoc,     \* per output, the old file: "absent", "dest", "backup" or "gone"
@@ -143,8 +143,9 @@ InterruptTake ==
     /\ At(Intr, "wait") /\ signal /\ lock = Free
     /\ lock' = Intr /\ armed' = FALSE
     /\ u' = 1 /\ pass' = 0
+    /\ exiting' = TRUE
     /\ Goto(Intr, IF armed THEN "unlink" ELSE "raise")
-    /\ UNCHANGED <<inputs, process, disk, i, moves, phase, early>>
+    /\ UNCHANGED <<inputs, proc, signal, finished, disk, i, moves, phase, early>>
 
 InterruptRaise ==
     /\ At(Intr, "raise")

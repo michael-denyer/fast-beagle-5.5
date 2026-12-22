@@ -496,6 +496,29 @@ class OutputFailures(unittest.TestCase):
             self.assertFalse(list(root.glob("result.tmp.*")))
             self.assertEqual(prefix.with_suffix(".vcf.gz").read_bytes(), previous)
 
+    def test_interrupt_before_publication_reports_no_error(self):
+        if sys.platform != "darwin":
+            self.skipTest("interrupts the run inside chmod with a macOS interposer")
+        # Main finds its staged file gone while the interrupt thread is still removing the directory.
+        interrupt_in_chmod = (
+            "#include <signal.h>\n#include <sys/stat.h>\n#include <unistd.h>\n"
+            "static int replacement_chmod(const char *path, mode_t mode) {\n"
+            "    kill(getpid(), SIGTERM);\n    usleep(300000);\n    return chmod(path, mode);\n}\n"
+            "static int replacement_rmdir(const char *path) { usleep(1000000); return rmdir(path); }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vcf = root / "result.vcf.gz"
+            vcf.write_bytes(b"previous run\n")
+            rerun = run(
+                {"gt": ROOT / "data/ref.vcf.gz", "out": root / "result"},
+                env=interposer(root / "interrupt.dylib", interrupt_in_chmod, "chmod", "rmdir"),
+            )
+            self.assertEqual(rerun.returncode, -signal.SIGTERM, rerun.stderr)
+            self.assertEqual(rerun.stderr, "")
+            self.assertEqual(vcf.read_bytes(), b"previous run\n")
+            self.assertFalse(list(root.glob("result.tmp.*")))
+
     def test_exit_or_interrupt_during_publication_waits_for_it(self):
         if sys.platform != "darwin":
             self.skipTest("ends the run inside rename with a macOS interposer")

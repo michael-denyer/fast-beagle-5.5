@@ -172,6 +172,7 @@ static void *await_interrupt(void *arg) {
     int sig;
     if (sigwait(&cleanup.interrupts, &sig) != 0) return arg;
     pthread_mutex_lock(&cleanup.lock);
+    util_exit_silence();   /* main may fail on the files removed here */
     remove_work();
     pthread_sigmask(SIG_UNBLOCK, &cleanup.interrupts, NULL);
     raise(sig);
