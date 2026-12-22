@@ -57,16 +57,11 @@ struct bgen_writer {
     kstring_t rec;
 };
 
-/* One sample's fields as the VCF record prints them: its GT alleles and its
- * DS string, NULL when not printed. For bgen=phased, hap_q holds each
- * haplotype's probabilities of alleles 0 to K-2 from bgen_quantise,
- * haplotype by haplotype; NULL means the GT alleles are certain. */
+/* bgen=plink2: one sample's fields as the VCF record prints them, its GT
+ * alleles and its DS string, NULL when not printed. */
 typedef struct {
     int a1, a2;
-    union {
-        const char *ds;
-        const uint32_t *hap_q;
-    };
+    const char *ds;
 } bgen_call;
 
 /* What bgen_writer_put does with an encoded record. */
@@ -79,10 +74,12 @@ typedef enum { BGEN_REC_WRITE, BGEN_REC_FILTERED, BGEN_REC_MULTIALLELIC } bgen_r
  * file. */
 struct bgen_rec {
     const marker *mk;
-    bgen_call *calls;  /* per sample */
-    bool phased;       /* selects hap_q or ds for every call in this record */
-    uint32_t *hap_q;   /* 2 * (n_alleles - 1) per sample for bgen=phased; NULL otherwise */
-    int n_alleles;
+    bgen_call *calls;  /* bgen=plink2: per sample; NULL for bgen=phased */
+    /* bgen=phased: for each sample's two haplotypes, the probabilities of
+     * alleles 0 to n_alleles - 2 from bgen_quantise, an exact call's as 0 or
+     * max; NULL for bgen=plink2 */
+    uint32_t *hap_q;
+    int n_alleles;     /* bgen=phased: the BGEN record's allele count */
     uint32_t max;      /* the value of probability 1 in hap_q */
     bgen_rec_kind kind;
     uint8_t *bytes;
@@ -228,30 +225,46 @@ bgen_rec *bgen_rec_begin(const bgen_writer *bw, bgen_rec *rec, const marker *mk)
     }
     release_calls(rec);
     size_t n = (size_t)bw->samples->n;
-    int n_alleles = marker_n_alleles(mk);
     rec->mk = mk;
-    rec->calls = util_malloc(n * sizeof *rec->calls);
-    rec->phased = bw->mode == BGEN_PHASED;
-    rec->hap_q = rec->phased && n_alleles > 1
-        ? util_malloc(n * 2 * (size_t)(n_alleles - 1) * sizeof *rec->hap_q) : NULL;
-    rec->n_alleles = n_alleles;
+    if (bw->mode == BGEN_PLINK2) {
+        rec->calls = util_malloc(n * sizeof *rec->calls);
+        return rec;
+    }
+    /* PLINK reads a reference-only site as REF and the missing ALT label ".". */
+    int n_alleles = marker_n_alleles(mk);
+    rec->n_alleles = n_alleles == 1 ? 2 : n_alleles;
+    rec->hap_q = util_malloc(n * 2 * (size_t)(rec->n_alleles - 1) * sizeof *rec->hap_q);
     rec->max = bw->max;
     return rec;
 }
 
+/* Sample s's part of hap_q, haplotype by haplotype. */
+static uint32_t *sample_q(const bgen_rec *rec, int s) {
+    return rec->hap_q + (size_t)s * 2 * (size_t)(rec->n_alleles - 1);
+}
+
 void bgen_rec_set_gt(bgen_rec *rec, int s, int a1, int a2, const char *ds) {
-    rec->calls[s] = rec->phased ? (bgen_call){.a1 = a1, .a2 = a2, .hap_q = NULL}
-                                : (bgen_call){.a1 = a1, .a2 = a2, .ds = ds};
+    if (rec->calls != NULL) {
+        rec->calls[s] = (bgen_call){a1, a2, ds};
+        return;
+    }
+    int per_hap = rec->n_alleles - 1;
+    uint32_t *q = sample_q(rec, s);
+    for (int a = 0; a < per_hap; ++a) {
+        q[a] = a1 == a ? rec->max : 0;
+        q[per_hap + a] = a2 == a ? rec->max : 0;
+    }
 }
 
 void bgen_rec_set_probs(bgen_rec *rec, int s, int a1, int a2, const char *ds, const float *p1, const float *p2) {
-    if (rec->hap_q == NULL) {  /* PLINK2 or a reference-only marker */
+    /* Every haplotype of a reference-only site carries REF, and p1 and p2
+     * have no value for its missing ALT. */
+    if (rec->calls != NULL || marker_n_alleles(rec->mk) == 1) {
         bgen_rec_set_gt(rec, s, a1, a2, ds);
         return;
     }
     int n = rec->n_alleles;
-    uint32_t *q = rec->hap_q + (size_t)s * 2 * (size_t)(n - 1);
-    rec->calls[s] = (bgen_call){.hap_q = q};
+    uint32_t *q = sample_q(rec, s);
     bgen_quantise(p1, n, rec->max, q);
     if (p2 != NULL) bgen_quantise(p2, n, rec->max, q + (n - 1));
 }
@@ -503,7 +516,7 @@ static size_t compress_block(bgen_scratch *sc) {
 
 /* The uncompressed probability data of a bgen=phased record: layout 2,
  * phased, one value per haplotype for alleles 0 to K-2. */
-static void phased_block(const bgen_writer *bw, bgen_scratch *sc, const bgen_rec *rec, int n_alleles) {
+static void phased_block(const bgen_writer *bw, bgen_scratch *sc, const bgen_rec *rec) {
     kstring_t *b = &sc->block;
     const samples *s = bw->samples;
     int min_ploidy = 2, max_ploidy = 1;
@@ -513,22 +526,19 @@ static void phased_block(const bgen_writer *bw, bgen_scratch *sc, const bgen_rec
         if (ploidy > max_ploidy) max_ploidy = ploidy;
     }
     put_u32(b, (uint32_t)s->n);
-    put_u16(b, (uint32_t)n_alleles);
+    put_u16(b, (uint32_t)rec->n_alleles);
     kputc_((char)min_ploidy, b);
     kputc_((char)max_ploidy, b);
     for (int j = 0; j < s->n; ++j) kputc_(s->is_diploid[j] ? 2 : 1, b);
     kputc_(1, b);
     kputc_((char)bw->bits, b);
-    uint32_t *probs = probs_buf(sc, 2 * (size_t)s->n * (size_t)(n_alleles - 1));
+    size_t per_hap = (size_t)(rec->n_alleles - 1);
+    uint32_t *probs = probs_buf(sc, 2 * (size_t)s->n * per_hap);
     size_t n_probs = 0;
     for (int j = 0; j < s->n; ++j) {
-        const bgen_call *c = &rec->calls[j];
-        for (int h = 0; h < (s->is_diploid[j] ? 2 : 1); ++h) {
-            int allele = h == 0 ? c->a1 : c->a2;
-            for (int a = 0; a + 1 < n_alleles; ++a) {
-                probs[n_probs++] = c->hap_q != NULL ? c->hap_q[h * (n_alleles - 1) + a] : (allele == a ? bw->max : 0);
-            }
-        }
+        size_t n = (s->is_diploid[j] ? 2 : 1) * per_hap;
+        const uint32_t *q = sample_q(rec, j);
+        for (size_t k = 0; k < n; ++k) probs[n_probs++] = q[k];
     }
     put_bits(b, probs, n_probs, bw->bits);
 }
@@ -580,22 +590,9 @@ static void finish_rec(bgen_scratch *sc, size_t zlen, span info, bgen_rec *rec) 
             alleles.s, alleles.n - ref_len - 1, tab + 1, dr2.n, dr2.s, af.n, af.s, bgen_info_flag(info, "IMP"));
 }
 
-/* A bgen=phased record: every allele in VCF order and the chromosome as
- * the VCF names it. */
-static void phased_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bgen_rec *rec) {
-    const marker *mk = rec->mk;
-    /* PLINK reads a reference-only site as REF and the missing ALT label ".".
-     * Every haplotype carries REF, so its stored probability is exactly one. */
-    int n_alleles = rec->n_alleles == 1 ? 2 : rec->n_alleles;
-    sc->block.l = 0;
-    phased_block(bw, sc, rec, n_alleles);
-    size_t zlen = compress_block(sc);
-
-    kstring_t *r = &sc->rec;
-    r->l = 0;
+/* The start of a BGEN variant record, up to its allele count. */
+static void put_variant_id(kstring_t *r, const marker *mk, const char *chrom, int n_alleles) {
     span id = marker_id(mk);
-    span alleles = marker_alleles(mk);
-    const char *chrom = marker_chrom(mk);
     put_u16(r, 0);
     put_u16(r, (uint32_t)id.n);
     kputsn(id.s, (size_t)id.n, r);
@@ -603,9 +600,23 @@ static void phased_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bg
     kputs(chrom, r);
     put_u32(r, (uint32_t)mk->pos);
     put_u16(r, (uint32_t)n_alleles);
+}
+
+/* A bgen=phased record: every allele in VCF order and the chromosome as
+ * the VCF names it. */
+static void phased_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bgen_rec *rec) {
+    const marker *mk = rec->mk;
+    sc->block.l = 0;
+    phased_block(bw, sc, rec);
+    size_t zlen = compress_block(sc);
+
+    kstring_t *r = &sc->rec;
+    r->l = 0;
+    span alleles = marker_alleles(mk);
+    put_variant_id(r, mk, marker_chrom(mk), rec->n_alleles);
     /* REF, a tab, then the ALT alleles separated by commas */
     const char *a = alleles.s, *end = alleles.s + alleles.n;
-    for (int k = 0; k < n_alleles; ++k) {
+    for (int k = 0; k < rec->n_alleles; ++k) {
         const char *stop = a;
         while (stop < end && *stop != '\t' && *stop != ',') ++stop;
         put_u32(r, (uint32_t)(stop - a));
@@ -643,19 +654,12 @@ static void plink2_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bg
 
     kstring_t *r = &sc->rec;
     r->l = 0;
-    span id = marker_id(mk);
     span alleles = marker_alleles(mk);
     const char *tab = memchr(alleles.s, '\t', (size_t)alleles.n);
     int ref_len = (int)(tab - alleles.s);
     char chrom[12];
     snprintf(chrom, sizeof chrom, "%d", autosome_code(bw, marker_chrom(mk)));
-    put_u16(r, 0);
-    put_u16(r, (uint32_t)id.n);
-    kputsn(id.s, (size_t)id.n, r);
-    put_u16(r, (uint32_t)strlen(chrom));
-    kputs(chrom, r);
-    put_u32(r, (uint32_t)mk->pos);
-    put_u16(r, 2);
+    put_variant_id(r, mk, chrom, 2);
     put_u32(r, (uint32_t)(alleles.n - ref_len - 1));  /* ALT first */
     kputsn(tab + 1, (size_t)(alleles.n - ref_len - 1), r);
     put_u32(r, (uint32_t)ref_len);
