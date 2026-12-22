@@ -29,9 +29,9 @@
 
 /* HmmStateProbs: forward-backward state probabilities of a sample's two
  * haplotypes at stage-1 markers. Java runs one haplotype at a time and keeps
- * a row for every marker. Only the markers with slot[m] >= 0 are read
- * afterwards, so only they get row slot[m] of states and probs; the forward
- * and backward values at every other marker are computed and dropped. The
+ * a row for every marker. Only the markers in kept_rows are read afterwards,
+ * so only they get a row of states and probs; the forward and backward
+ * values at every other marker are computed and dropped. The
  * two haplotypes' HMMs are independent and step through the markers
  * together. The last marker keeps its forward values, as in Java. */
 typedef struct {
@@ -76,16 +76,16 @@ static const uint8_t *mismatch_row(const hmm_state_probs *hp, int i, int m) {
     return hp->mismatch[i] + (size_t)m * (size_t)hp->max_states;
 }
 
-static float *fwd_row(const hmm_state_probs *hp, int i, const int *slot, float *probs, int m) {
-    return slot[m] >= 0 ? probs + (size_t)slot[m] * (size_t)hp->max_states : hp->fwd[i][m & 1];
+static float *fwd_row(const hmm_state_probs *hp, int i, const kept_rows *rows, float *probs, int m) {
+    return kept_rows_has(rows, m) ? probs + kept_rows_offset(rows, m) : hp->fwd[i][m & 1];
 }
 
-static void run_fwd(const hmm_state_probs *hp, const int *slot, float *const probs[2], const int n_states[2]) {
+static void run_fwd(const hmm_state_probs *hp, const kept_rows *rows, float *const probs[2], const int n_states[2]) {
     const float *p_recomb = hp->pd->p_recomb;
     const float *prev[2] = {NULL, NULL};
     float sum[2] = {0.0f, 0.0f};
     for (int i = 0; i < 2; ++i) {
-        float *row = fwd_row(hp, i, slot, probs[i], 0);
+        float *row = fwd_row(hp, i, rows, probs[i], 0);
         for (int j = 0; j < n_states[i]; ++j) {
             row[j] = hp->p_mismatch[hp->mismatch[i][j]];
             sum[i] += row[j];
@@ -93,7 +93,7 @@ static void run_fwd(const hmm_state_probs *hp, const int *slot, float *const pro
         prev[i] = row;
     }
     for (int m = 1; m < hp->n_markers; ++m) {
-        float *fwd[2] = {fwd_row(hp, 0, slot, probs[0], m), fwd_row(hp, 1, slot, probs[1], m)};
+        float *fwd[2] = {fwd_row(hp, 0, rows, probs[0], m), fwd_row(hp, 1, rows, probs[1], m)};
         hmm_lane lanes[2];
         for (int i = 0; i < 2; ++i) {
             lanes[i] = (hmm_lane){prev[i], fwd[i], mismatch_row(hp, i, m), hp->p_mismatch, &sum[i], p_recomb[m], n_states[i]};
@@ -104,7 +104,7 @@ static void run_fwd(const hmm_state_probs *hp, const int *slot, float *const pro
     }
 }
 
-static void run_bwd(hmm_state_probs *hp, const int *slot, float *const probs[2], const int n_states[2]) {
+static void run_bwd(hmm_state_probs *hp, const kept_rows *rows, float *const probs[2], const int n_states[2]) {
     const float *p_recomb = hp->pd->p_recomb;
     for (int i = 0; i < 2; ++i) {
         for (int j = 0; j < n_states[i]; ++j) hp->bwd[i][j] = 1.0f / n_states[i];
@@ -115,9 +115,9 @@ static void run_bwd(hmm_state_probs *hp, const int *slot, float *const probs[2],
             lanes[i] = (hmm_lane){NULL, hp->bwd[i], mismatch_row(hp, i, m + 1), hp->p_mismatch, NULL, p_recomb[m + 1], n_states[i]};
         }
         hmm_bwd_lanes(lanes, 2);
-        if (slot[m] < 0) continue;
+        if (!kept_rows_has(rows, m)) continue;
         for (int i = 0; i < 2; ++i) {
-            float *row = probs[i] + (size_t)slot[m] * (size_t)hp->max_states;
+            float *row = probs[i] + kept_rows_offset(rows, m);
             const float *bwd = hp->bwd[i];
             float sum = 0.0f;
             for (int j = 0; j < n_states[i]; ++j) {
@@ -129,12 +129,12 @@ static void run_bwd(hmm_state_probs *hp, const int *slot, float *const probs[2],
     }
 }
 
-static void hmm_state_probs_run(hmm_state_probs *hp, int sample, const int *slot, int *const states[2], float *const probs[2], int n_states[2]) {
+static void hmm_state_probs_run(hmm_state_probs *hp, int sample, const kept_rows *rows, int *const states[2], float *const probs[2], int n_states[2]) {
     for (int i = 0; i < 2; ++i) {
-        n_states[i] = low_freq_phase_states_ibs_states(&hp->states, (sample << 1) | i, slot, states[i], hp->mismatch[i]);
+        n_states[i] = low_freq_phase_states_ibs_states(&hp->states, (sample << 1) | i, rows, states[i], hp->mismatch[i]);
     }
-    run_fwd(hp, slot, probs, n_states);
-    run_bwd(hp, slot, probs, n_states);
+    run_fwd(hp, rows, probs, n_states);
+    run_bwd(hp, rows, probs, n_states);
 }
 
 /* One sample's T4b and T4d data, collected only during tracing. */
@@ -150,7 +150,8 @@ typedef struct {
     stage2_haps *s2;
     hmm_state_probs hp;
     int n_states[2];
-    int *slot;          /* per stage-1 marker: its row in states and probs, or -1 */
+    int *slot;          /* rows.slot, writable */
+    kept_rows rows;     /* the stage-1 markers' rows in states and probs */
     int_list kept;      /* the stage-1 markers that have a row */
     int_list todo;      /* the sample's stage-2 markers with a heterozygous or missing genotype */
     int rows_cap;
@@ -169,6 +170,7 @@ static void stage2_baum_init(stage2_baum *b, const low_freq_phase_ibs *ibs, stag
     int n = b->fpd->n_stage1;
     b->slot = util_malloc((size_t)n * sizeof *b->slot);
     for (int m = 0; m < n; ++m) b->slot[m] = -1;
+    b->rows = (kept_rows){b->slot, (size_t)b->hp.max_states};
     b->kept = b->todo = (int_list){0};
     b->rows_cap = 0;
     for (int i = 0; i < 2; ++i) {
@@ -190,7 +192,7 @@ static void stage2_baum_free(stage2_baum *b) {
 }
 
 static void keep(stage2_baum *b, int stage1_marker) {
-    if (b->slot[stage1_marker] >= 0) return;
+    if (kept_rows_has(&b->rows, stage1_marker)) return;
     b->slot[stage1_marker] = b->kept.n;
     int_list_add(&b->kept, stage1_marker);
 }
@@ -209,7 +211,7 @@ static int marker_b(const fixed_phase_data *fpd, int m) {
 static void ensure_rows(stage2_baum *b) {
     if (b->kept.n <= b->rows_cap) return;
     b->rows_cap = b->kept.n + b->kept.n / 2;
-    size_t n = (size_t)b->rows_cap * (size_t)b->hp.max_states;
+    size_t n = (size_t)b->rows_cap * b->rows.stride;
     for (int i = 0; i < 2; ++i) {
         free(b->states[i]);
         free(b->probs[i]);
@@ -219,11 +221,11 @@ static void ensure_rows(stage2_baum *b) {
 }
 
 static const int *states_row(const stage2_baum *b, int hap_bit, int stage1_marker) {
-    return b->states[hap_bit] + (size_t)b->slot[stage1_marker] * (size_t)b->hp.max_states;
+    return b->states[hap_bit] + kept_rows_offset(&b->rows, stage1_marker);
 }
 
 static const float *probs_row(const stage2_baum *b, int hap_bit, int stage1_marker) {
-    return b->probs[hap_bit] + (size_t)b->slot[stage1_marker] * (size_t)b->hp.max_states;
+    return b->probs[hap_bit] + kept_rows_offset(&b->rows, stage1_marker);
 }
 
 /* The spliced allele of a target haplotype, or a reference haplotype's allele,
@@ -403,7 +405,7 @@ static void stage2_task(void *worker, int sample) {
     b->n_states[0] = b->n_states[1] = 0;
     if (b->kept.n == 0) return;
     ensure_rows(b);
-    hmm_state_probs_run(&b->hp, sample, b->slot, b->states, b->probs, b->n_states);
+    hmm_state_probs_run(&b->hp, sample, &b->rows, b->states, b->probs, b->n_states);
     if (b->traces) {
         for (int i = 0; i < 2; ++i) {
             b->traces[sample].n_states[i] = b->n_states[i];
