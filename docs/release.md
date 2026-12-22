@@ -11,16 +11,17 @@ The bioconda package `fast-beagle` builds from the source tarball with the recip
 
 ## Cut a release
 
-1. Merge every change for the release into `main`, with the gate passing. The gate on `main` runs on Linux only, and macOS runs on the pull request, unless that changes only documentation. To run the gate on macOS for the exact commit, run `gh workflow run gate.yml --ref main`. The last pull request sets `version` and `date-released` in `CITATION.cff` and `context.version` in `release/conda/recipe.yaml` to the release's version. The `release-version` prek hook (`release/check-version.sh`) fails when the two versions differ.
-2. As a repository administrator, tag the `main` commit `v5.5.<n>` and push the protected tag. The release workflow fails on a malformed or unprotected release tag, on a tag whose version differs from `CITATION.cff` or the recipe, on a commit that is not on `main`, and on a commit without a successful `gate` check run.
+1. Merge every change for the release into `main`, with the gate passing. The gate on `main` runs on Linux only, and macOS runs on the pull request, unless that changes only documentation. The last pull request sets `version` and `date-released` in `CITATION.cff` and `context.version` in `release/conda/recipe.yaml` to the release's version. The `release-version` prek hook (`release/check-version.sh`) fails when the two versions differ.
+2. To run the gate on macOS for the exact commit, run `gh workflow run gate.yml --ref main` after the last merge and wait for it to pass. The release workflow does not require this run.
+3. As a repository administrator, tag the `main` commit `v5.5.<n>` and push the protected tag. The release workflow fails on a malformed or unprotected release tag, on a tag whose version differs from `CITATION.cff` or the recipe, on a commit that is not on `main`, and on a commit without a successful `gate` check run.
 
    ```bash
    git tag v5.5.1 origin/main
    git push origin v5.5.1
    ```
 
-3. Wait for the release workflow run on the tag. It publishes the GitHub Release once every build and check has passed. If a job fails, nothing is published. Rerun a transient failure on the original tag. If the source needs a fix, merge it to `main` and use a new version tag.
-4. Submit the recipe to [bioconda-recipes](https://github.com/bioconda/bioconda-recipes) as `recipes/fast-beagle/`. The run's `conda-recipe` artifact holds `recipe.yaml` with the release's version and the tarball's sha256 filled in, with `build.sh` and `small.vcf`. After the first submission, bioconda's autobump bot opens the pull request for each new release.
+4. Wait for the release workflow run on the tag. It publishes the GitHub Release once every build and check has passed. If a job fails, nothing is published. Rerun a transient failure on the original tag. If the source needs a fix, merge it to `main` and use a new version tag.
+5. Submit the recipe to [bioconda-recipes](https://github.com/bioconda/bioconda-recipes) as `recipes/fast-beagle/`. The run's `conda-recipe` artifact holds `recipe.yaml` with the release's version and the tarball's sha256 filled in, with `build.sh` and `small.vcf`. After the first submission, bioconda's autobump bot opens the pull request for each new release.
 
 ## What the release workflow proves
 
