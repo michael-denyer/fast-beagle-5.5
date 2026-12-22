@@ -11,6 +11,7 @@
  */
 #include "vcf/ref_gt_rec.h"
 
+#include <assert.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,6 @@
 
 #include "blbutil/trace.h"
 #include "blbutil/utilities.h"
-#include "jcompat/jarrays.h"
 #include "vcf/gt_parse.h"
 #include "vcf/vcf_it.h"
 
@@ -29,15 +29,13 @@ static void init_hap_lists(ref_gt_rec *rec, int n_alleles, int n_haps, const int
     for (int a = 1; a < n_alleles; ++a) {
         if (counts[a] > counts[major]) major = a;
     }
-    rec->kind = n_alleles == 2 ? REF_TWO_ALLELE : REF_ALLELE;
-    rec->n_haps = n_haps;
-    rec->major_allele = major;
-    rec->hap_list_len = util_malloc((size_t)n_alleles * sizeof *rec->hap_list_len);
-    rec->hap_lists = util_malloc((size_t)n_alleles * sizeof *rec->hap_lists);
+    hap_lists lists = hap_lists_new(n_alleles);
+    lists.major = major;
     for (int a = 0; a < n_alleles; ++a) {
-        rec->hap_list_len[a] = a == major ? 0 : counts[a];
-        rec->hap_lists[a] = a == major ? NULL : util_malloc((size_t)counts[a] * sizeof(int));
+        if (a != major) lists.haps[a] = (int_list){util_malloc((size_t)counts[a] * sizeof(int)), counts[a], counts[a]};
     }
+    rec->n_haps = n_haps;
+    ref_gt_rec_set_allele_coded(rec, lists);
 }
 
 /* Try only phased diploid GT rows with no skipped samples. Validate while
@@ -68,9 +66,9 @@ static bool parse_biallelic_row(ref_gt_rec *rec, const gt_fields *f) {
 
     int counts[] = {2 * n - alt_count, alt_count};
     init_hap_lists(rec, 2, 2 * n, counts);
-    int minor = 1 - rec->major_allele;
+    int minor = 1 - rec->lists.major;
     if (counts[minor] == 0) return true;
-    int *haps = rec->hap_lists[minor];
+    int *haps = rec->lists.haps[minor].v;
     char digit = '0' + minor;
     int k = 0;
     for (int s = 0; s < n; ++s) {
@@ -128,7 +126,7 @@ void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_h
     memset(counts, 0, (size_t)n_alleles * sizeof *counts);
     for (int j = 0; j < n_haps; ++j) {
         int a = alleles[j];
-        if (a != rec->major_allele) rec->hap_lists[a][counts[a]++] = j;
+        if (a != rec->lists.major) rec->lists.haps[a].v[counts[a]++] = j;
     }
     free(counts);
     free(alleles);
@@ -156,28 +154,26 @@ void seq_group_release(seq_group *g) {
     }
 }
 
-static void free_hap_lists(ref_gt_rec *rec) {
-    if (rec->hap_lists != NULL) {
-        for (int a = 0; a < marker_n_alleles(&rec->marker); ++a) free(rec->hap_lists[a]);
-    }
-    free(rec->hap_lists);
-    free(rec->hap_list_len);
-    rec->hap_lists = NULL;
-    rec->hap_list_len = NULL;
+void ref_gt_rec_set_allele_coded(ref_gt_rec *rec, hap_lists lists) {
+    rec->kind = REF_ALLELE_CODED;
+    rec->lists = lists;
 }
 
 void ref_gt_rec_set_seq_coded(ref_gt_rec *rec, seq_group *g, uint8_t *seq_to_allele) {
-    free_hap_lists(rec);
-    rec->kind = REF_HAP;
-    rec->group = seq_group_retain(g);
-    rec->seq_to_allele = seq_to_allele;
+    assert(rec->kind == REF_ALLELE_CODED);
+    hap_lists_free(&rec->lists);
+    rec->kind = REF_SEQ_CODED;
+    rec->seqs = (seq_coding){seq_group_retain(g), seq_to_allele};
 }
 
 static void ref_gt_rec_free(ref_gt_rec *rec) {
     marker_free(&rec->marker);
-    free_hap_lists(rec);
-    seq_group_release(rec->group);
-    free(rec->seq_to_allele);
+    if (rec->kind == REF_SEQ_CODED) {
+        seq_group_release(rec->seqs.group);
+        free(rec->seqs.to_allele);
+    } else {
+        hap_lists_free(&rec->lists);
+    }
     memset(rec, 0, sizeof *rec);
 }
 
@@ -195,15 +191,33 @@ void ref_gt_rec_release(ref_gt_rec *rec) {
 
 int ref_gt_rec_get(const ref_gt_rec *rec, int hap) {
     if (hap < 0 || hap >= rec->n_haps) util_exit("java.lang.IndexOutOfBoundsException: %d", hap);
-    if (rec->kind == REF_HAP) return rec->seq_to_allele[rec->group->hap_to_seq[hap]];
-    for (int a = 0; a < marker_n_alleles(&rec->marker); ++a) {
-        if (a != rec->major_allele && jarrays_search_int(rec->hap_lists[a], 0, rec->hap_list_len[a], hap) >= 0) return a;
+    if (rec->kind == REF_SEQ_CODED) return rec->seqs.to_allele[rec->seqs.group->hap_to_seq[hap]];
+    return hap_lists_get(&rec->lists, hap);
+}
+
+void ref_gt_rec_alleles(const ref_gt_rec *rec, const int *haps, int n, int *out) {
+    if (rec->kind == REF_SEQ_CODED) {
+        for (int i = 0; i < n; ++i) out[i] = rec->seqs.to_allele[rec->seqs.group->hap_to_seq[haps[i]]];
+        return;
     }
-    return rec->major_allele;
+    const hap_lists *lists = &rec->lists;
+    for (int i = 0; i < n; ++i) out[i] = lists->major;
+    for (int a = 0; a < lists->n_alleles; ++a) {
+        const int *v = lists->haps[a].v;
+        int len = lists->haps[a].n;
+        for (int i = 0, k = 0; i < n && k < len;) {
+            if (haps[i] < v[k]) ++i;
+            else if (haps[i] > v[k]) ++k;
+            else {
+                out[i++] = a;
+                ++k;
+            }
+        }
+    }
 }
 
 int ref_gt_rec_major_allele(const ref_gt_rec *rec) {
-    if (rec->kind != REF_HAP) return rec->major_allele;
+    if (rec->kind == REF_ALLELE_CODED) return rec->lists.major;
     int n_alleles = marker_n_alleles(&rec->marker);
     int *counts = util_malloc((size_t)n_alleles * sizeof *counts);
     memset(counts, 0, (size_t)n_alleles * sizeof *counts);
@@ -217,18 +231,15 @@ int ref_gt_rec_major_allele(const ref_gt_rec *rec) {
 }
 
 const char *ref_gt_rec_class_name(const ref_gt_rec *rec) {
-    switch (rec->kind) {
-        case REF_TWO_ALLELE: return "TwoAlleleRefGTRec";
-        case REF_ALLELE: return "AlleleRefGTRec";
-        default: return "HapRefGTRec";
-    }
+    if (rec->kind == REF_SEQ_CODED) return "HapRefGTRec";
+    return marker_n_alleles(&rec->marker) == 2 ? "TwoAlleleRefGTRec" : "AlleleRefGTRec";
 }
 
 void ref_gt_rec_trace(const ref_gt_rec *rec) {
     vcf_it_trace_marker("T1a-ref", &rec->marker);
     kstring_t s = {0, 0, NULL};
-    if (rec->kind == REF_HAP) {
-        seq_group *g = rec->group;
+    if (rec->kind == REF_SEQ_CODED) {
+        seq_group *g = rec->seqs.group;
         if (g->trace_id < 0) {
             static int n_groups;
             g->trace_id = n_groups++;
@@ -242,12 +253,12 @@ void ref_gt_rec_trace(const ref_gt_rec *rec) {
         }
     }
     ksprintf(&s, "rec\t%s\t%d\t", ref_gt_rec_class_name(rec), ref_gt_rec_major_allele(rec));
-    if (rec->kind == REF_HAP) {
-        kputw(rec->group->trace_id, &s);
+    if (rec->kind == REF_SEQ_CODED) {
+        kputw(rec->seqs.group->trace_id, &s);
         kputc('\t', &s);
-        for (int j = 0; j < rec->group->n_seq; ++j) {
+        for (int j = 0; j < rec->seqs.group->n_seq; ++j) {
             if (j > 0) kputc(',', &s);
-            kputw(rec->seq_to_allele[j], &s);
+            kputw(rec->seqs.to_allele[j], &s);
         }
     } else {
         kputs("-\t-", &s);

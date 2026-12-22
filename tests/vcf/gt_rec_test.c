@@ -101,6 +101,15 @@ static void check_ref(const ref_gt_rec *rec, const char *class_name, int major, 
     assert(rec->n_haps == N_HAPS);
     assert(ref_gt_rec_major_allele(rec) == major);
     for (int h = 0; h < N_HAPS; ++h) assert(ref_gt_rec_get(rec, h) == alleles[h]);
+
+    int haps[N_HAPS], got[N_HAPS], n = 0;
+    for (int h = 1; h < N_HAPS; h += 3) haps[n++] = h;
+    ref_gt_rec_alleles(rec, haps, n, got);
+    for (int i = 0; i < n; ++i) assert(got[i] == alleles[haps[i]]);
+
+    bool seq_coded = strcmp(class_name, "HapRefGTRec") == 0;
+    assert((ref_gt_rec_seqs(rec) != NULL) == seq_coded);
+    assert((ref_gt_rec_lists(rec) != NULL) == !seq_coded);
 }
 
 static ref_gt_rec *ref_rec(const char *alt, const int *alleles) {

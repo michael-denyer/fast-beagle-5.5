@@ -61,13 +61,8 @@ static void flush_compressed(ref_it *it) {
 
 /* RefIt.applySeqCoding */
 static bool apply_seq_coding(const ref_it *it, const ref_gt_rec *rec) {
-    int n_alleles = marker_n_alleles(&rec->marker);
-    if (n_alleles > it->max_seq_coded_alleles) return false;
-    int maj_cnt = rec->n_haps;
-    for (int a = 0; a < n_alleles; ++a) {
-        if (a != rec->major_allele) maj_cnt -= rec->hap_list_len[a];
-    }
-    return maj_cnt <= it->max_seq_coding_major_cnt;
+    if (marker_n_alleles(&rec->marker) > it->max_seq_coded_alleles) return false;
+    return rec->n_haps - hap_lists_n_non_major(ref_gt_rec_lists(rec)) <= it->max_seq_coding_major_cnt;
 }
 
 /* RefIt.fillRecBuffer */

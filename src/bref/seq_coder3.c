@@ -101,16 +101,14 @@ static void add_major_allele(seq_coder3 *c, const int *seq_non_major_cnt, int n_
 }
 
 /* SeqCoder3.setAlleleMap */
-static bool set_allele_map(seq_coder3 *c, const ref_gt_rec *rec) {
+static bool set_allele_map(seq_coder3 *c, const hap_lists *lists) {
     int n_start_seq = c->seq_to_cnt.n;
     int *seq_non_major_cnt = util_malloc((size_t)(n_start_seq > 0 ? n_start_seq : 1) * sizeof(int));
     memset(seq_non_major_cnt, 0, (size_t)n_start_seq * sizeof(int));
     for (int j = 0; j < c->n_seq_map; ++j) c->seq_map[j].n = 0;
-    int n_alleles = marker_n_alleles(&rec->marker);
-    for (int a = 0; a < n_alleles; ++a) {
-        if (a == rec->major_allele) continue;
-        for (int k = 0; k < rec->hap_list_len[a]; ++k) {
-            int seq = c->hap_to_seq[rec->hap_lists[a][k]];
+    for (int a = 0; a < lists->n_alleles; ++a) {
+        for (int k = 0; k < lists->haps[a].n; ++k) {
+            int seq = c->hap_to_seq[lists->haps[a].v[k]];
             ++seq_non_major_cnt[seq];
             if (c->seq_map[seq].n == 0) {
                 int_list_add(&c->seq_map[seq], a);
@@ -122,7 +120,7 @@ static bool set_allele_map(seq_coder3 *c, const ref_gt_rec *rec) {
             }
         }
     }
-    add_major_allele(c, seq_non_major_cnt, n_start_seq, rec->major_allele);
+    add_major_allele(c, seq_non_major_cnt, n_start_seq, lists->major);
     free(seq_non_major_cnt);
     if (c->n_seq_map > c->max_nseq) {
         c->n_seq_map = n_start_seq;
@@ -132,18 +130,17 @@ static bool set_allele_map(seq_coder3 *c, const ref_gt_rec *rec) {
 }
 
 bool seq_coder3_add(seq_coder3 *c, ref_gt_rec *rec) {
-    if (rec->kind == REF_HAP) util_exit("java.lang.IllegalArgumentException: class vcf.HapRefGTRec");
-    if (!set_allele_map(c, rec)) return false;
+    const hap_lists *lists = ref_gt_rec_lists(rec);
+    if (lists == NULL) util_exit("java.lang.IllegalArgumentException: class vcf.HapRefGTRec");
+    if (!set_allele_map(c, lists)) return false;
     if (c->n_recs == c->cap_recs) {
         c->cap_recs = c->cap_recs == 0 ? 64 : 2 * c->cap_recs;
         c->recs = util_realloc(c->recs, (size_t)c->cap_recs * sizeof *c->recs);
     }
     c->recs[c->n_recs++] = rec;
-    int n_alleles = marker_n_alleles(&rec->marker);
-    for (int a = 0; a < n_alleles; ++a) {
-        if (a == rec->major_allele) continue;
-        for (int k = 0; k < rec->hap_list_len[a]; ++k) {
-            int h = rec->hap_lists[a][k];
+    for (int a = 0; a < lists->n_alleles; ++a) {
+        for (int k = 0; k < lists->haps[a].n; ++k) {
+            int h = lists->haps[a].v[k];
             int old_seq = c->hap_to_seq[h];
             const int_list *list = &c->seq_map[old_seq];
             int new_seq = list->v[find_allele(list, a) + 1];
@@ -165,17 +162,15 @@ void seq_coder3_flush(seq_coder3 *c) {
     seq_group *group = seq_group_new(c->n_haps, n_seq);
     memcpy(group->hap_to_seq, c->hap_to_seq, (size_t)c->n_haps * sizeof *group->hap_to_seq);
     for (int j = 0; j < n; ++j) {
-        ref_gt_rec *rec = c->recs[j];
+        const hap_lists *lists = ref_gt_rec_lists(c->recs[j]);
         /* Every haplotype in a sequence carries the same allele, so the
          * non-major haplotype lists give each sequence's allele directly. */
         uint8_t *seq_to_allele = util_malloc((size_t)n_seq);
-        memset(seq_to_allele, rec->major_allele, (size_t)n_seq);
-        int n_alleles = marker_n_alleles(&rec->marker);
-        for (int a = 0; a < n_alleles; ++a) {
-            if (a == rec->major_allele) continue;
-            for (int k = 0; k < rec->hap_list_len[a]; ++k) seq_to_allele[c->hap_to_seq[rec->hap_lists[a][k]]] = (uint8_t)a;
+        memset(seq_to_allele, lists->major, (size_t)n_seq);
+        for (int a = 0; a < lists->n_alleles; ++a) {
+            for (int k = 0; k < lists->haps[a].n; ++k) seq_to_allele[c->hap_to_seq[lists->haps[a].v[k]]] = (uint8_t)a;
         }
-        ref_gt_rec_set_seq_coded(rec, group, seq_to_allele);
+        ref_gt_rec_set_seq_coded(c->recs[j], group, seq_to_allele);  /* frees lists */
     }
     seq_group_release(group);
     initialize(c);

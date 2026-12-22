@@ -39,31 +39,6 @@ typedef struct {
     int end;
 } alt_lists;
 
-/* The alleles at rec of the increasing haplotypes haps[0, n): one pass over
- * each non-major allele's increasing haplotype list instead of a search per
- * haplotype. */
-static void hap_alleles(const ref_gt_rec *rec, const int *haps, int n, int *out) {
-    if (rec->kind == REF_HAP) {
-        for (int i = 0; i < n; ++i) out[i] = rec->seq_to_allele[rec->group->hap_to_seq[haps[i]]];
-        return;
-    }
-    for (int i = 0; i < n; ++i) out[i] = rec->major_allele;
-    int n_alleles = marker_n_alleles(&rec->marker);
-    for (int a = 0; a < n_alleles; ++a) {
-        if (a == rec->major_allele) continue;
-        const int *v = rec->hap_lists[a];
-        int len = rec->hap_list_len[a];
-        for (int i = 0, k = 0; i < n && k < len;) {
-            if (haps[i] < v[k]) ++i;
-            else if (haps[i] > v[k]) ++k;
-            else {
-                out[i++] = a;
-                ++k;
-            }
-        }
-    }
-}
-
 /* Adds the ALT alleles at reference markers [start, end) of rh's haplotypes
  * to i2hash, seeded with start, if i2hash is not NULL, and to al's lists if al
  * is not NULL. */
@@ -83,7 +58,7 @@ static void scan_alleles(const ref_hap_hash *rh, const imp_data *id, int start, 
             allele_hash[0] = 0;
             for (int a = 1; a < n_alleles; ++a) allele_hash[a] = jrandom_next_int(&r);
         }
-        hap_alleles(rec, rh->i2hap, n, alleles);
+        ref_gt_rec_alleles(rec, rh->i2hap, n, alleles);
         for (int i = 0; i < n; ++i) {
             int allele = alleles[i];
             if (allele != 0) {

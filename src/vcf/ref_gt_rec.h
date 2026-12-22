@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "vcf/hap_lists.h"
 #include "vcf/marker.h"
 #include "vcf/vcf_header.h"
 
@@ -36,26 +37,41 @@ seq_group *seq_group_new(int n_haps, int n_seq);
 seq_group *seq_group_retain(seq_group *g);
 void seq_group_release(seq_group *g);
 
-typedef enum { REF_TWO_ALLELE, REF_ALLELE, REF_HAP } ref_gt_rec_kind;
+typedef struct {
+    seq_group *group;
+    uint8_t *to_allele;     /* the allele of each of the group's n_seq sequences */
+} seq_coding;
 
-/* A phased, non-missing reference record. The allele-coded kinds keep the
- * increasing haplotype lists of each non-major allele; the sequence-coded kind
- * keeps its group and the allele of each sequence. */
+typedef enum { REF_ALLELE_CODED, REF_SEQ_CODED } ref_gt_rec_kind;
+
+/* A phased, non-missing reference record. Code outside ref_gt_rec.c reaches the
+ * union through the functions below, which check kind. */
 typedef struct {
     atomic_int refs;        /* owners; see ref_gt_rec_release */
     marker marker;
-    ref_gt_rec_kind kind;
     int n_haps;
-    int major_allele;       /* allele-coded kinds */
-    int *hap_list_len;      /* allele-coded kinds: 0 for the major allele */
-    int **hap_lists;        /* allele-coded kinds */
-    seq_group *group;       /* sequence-coded kind */
-    uint8_t *seq_to_allele; /* sequence-coded kind, group->n_seq entries */
+    ref_gt_rec_kind kind;   /* which union member holds the alleles */
+    union {
+        hap_lists lists;
+        seq_coding seqs;
+    };
 } ref_gt_rec;
+
+/* rec's haplotype lists, or NULL if it is sequence-coded. */
+static inline const hap_lists *ref_gt_rec_lists(const ref_gt_rec *rec) {
+    return rec->kind == REF_ALLELE_CODED ? &rec->lists : NULL;
+}
+/* rec's sequence coding, or NULL if it is allele-coded. */
+static inline const seq_coding *ref_gt_rec_seqs(const ref_gt_rec *rec) {
+    return rec->kind == REF_SEQ_CODED ? &rec->seqs : NULL;
+}
 
 /* RefGTRec.alleleRefGTRec(new VcfRecGTParser(header, line, parser)). Exits with
  * Java's message on an unphased or missing genotype or a format error. */
 void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_header *h);
+/* RefGTRec.alleleRefGTRec(marker, samples, hapIndices): give a new record its
+ * alleles. Takes ownership of the lists. */
+void ref_gt_rec_set_allele_coded(ref_gt_rec *rec, hap_lists lists);
 /* SeqCoder3.getCompressedList and Bref3Reader.readHapRecord: replace an
  * allele-coded record's haplotype lists with a sequence coding. Retains g and
  * takes ownership of seq_to_allele, which has g->n_seq entries. */
@@ -67,6 +83,9 @@ ref_gt_rec *ref_gt_rec_retain(ref_gt_rec *rec);
 void ref_gt_rec_release(ref_gt_rec *rec);
 
 int ref_gt_rec_get(const ref_gt_rec *rec, int hap);
+/* ref_gt_rec_get for the increasing haplotypes haps[0, n), in one pass over
+ * each haplotype list instead of a search per haplotype. */
+void ref_gt_rec_alleles(const ref_gt_rec *rec, const int *haps, int n, int *out);
 /* RefGTRec.majorAllele: for a sequence-coded record, the most frequent allele
  * with the lowest index. */
 int ref_gt_rec_major_allele(const ref_gt_rec *rec);
