@@ -22,8 +22,8 @@
 #define LINE_BATCH_SIZE 1024
 
 /* Consecutive data lines of a VCF and their records. The functions below store
- * errors and never raise them: vcf_it.c and block_reader.c each decide when
- * the caller sees one, by different rules. */
+ * read and parse errors and never raise them: vcf_it.c and block_reader.c each
+ * decide when the caller sees one, by different rules. */
 typedef struct {
     kstring_t lines[LINE_BATCH_SIZE];
     void *recs[LINE_BATCH_SIZE];     /* NULL where the parse failed; the reader releases them */

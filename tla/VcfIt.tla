@@ -3,7 +3,7 @@
 (* The batch iterator of src/vcf/vcf_it.c: read_line, line_batch_read,     *)
 (* fill_batch and vcf_it_next. The iterator holds the next unread line     *)
 (* (line, have_line), moves up to Batch lines into the batch, and reading  *)
-(* the line after each one can fail. line_batch_read runs under util_try,  *)
+(* the line after each one can fail. line_batch_read reads in a util_try,  *)
 (* so a failed read ends the batch and is kept in read_error. vcf_it_next  *)
 (* returns the records of the batch in order. It raises a line's parse     *)
 (* error when that record is reached, and read_error when the batch's last *)
