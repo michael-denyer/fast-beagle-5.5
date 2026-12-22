@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds build/beagle under ThreadSanitizer in build/tsan, so the normal build
-# is untouched, then runs every oracle case at 18 threads, and the
-# thread-dependent cases again with trace= (parallel_for workers write trace
-# seams). Every run must pass the oracle verdict with no ThreadSanitizer
+# Builds build/beagle and the C unit tests under ThreadSanitizer in build/tsan,
+# so the normal build is untouched, then runs every oracle case at 18 threads,
+# and the thread-dependent cases again with trace= (parallel_for workers write
+# trace seams). Every run must pass the oracle verdict with no ThreadSanitizer
 # report. It runs on macOS only: ThreadSanitizer cannot start in the gate's
 # docker leg, because it needs an address layout that the x86_64 emulation
 # gives only with ASLR off, and docker forbids turning ASLR off.
@@ -23,9 +23,9 @@ mkdir -p "$TSAN"
 rsync -a --delete --exclude build "$ROOT/Makefile" "$ROOT/java" "$ROOT/src" "$ROOT/third_party" "$ROOT/tests" "$TSAN/"
 # make does not rebuild objects when only CFLAGS change.
 make -C "$TSAN" clean > /dev/null
-make -C "$TSAN" CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=thread" build/beagle check-block-reader check-pbwt-storage build/output/bgen_files_fixture \
-  > "$TSAN/make.log" 2>&1 || { echo "FAIL ThreadSanitizer build ($TSAN/make.log)"; exit 1; }
-echo "PASS ThreadSanitizer build"
+make -C "$TSAN" CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=thread" build/beagle check-unit build/output/bgen_files_fixture \
+  > "$TSAN/make.log" 2>&1 || { echo "FAIL ThreadSanitizer build or unit test ($TSAN/make.log)"; tail -40 "$TSAN/make.log"; exit 1; }
+echo "PASS ThreadSanitizer build and unit tests"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
