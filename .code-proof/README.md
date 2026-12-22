@@ -20,7 +20,7 @@ Each `INPUT.md` records the SHA-256 of the source and the `git show` command tha
 
 ## Scripts
 
-The scripts are kept as they were run.
+After the runs, the scripts were edited to change where they find the proof tool and write scratch files.
 
 - `difftest/run.sh` and `repro_original.sh` build the checkout they are in, not the commit in the table.
 - `difftest/run.sh` overwrites the recorded results. It needs `CODE_PROOF_BREEZE` to name a checkout of the proof tool, and this repository does not record which version was used.

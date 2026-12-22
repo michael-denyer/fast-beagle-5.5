@@ -1,6 +1,6 @@
 # Run with prek (or pre-commit): `prek install`, then `prek run --all-files`.
 # Vendored and upstream trees are never linted or rewritten. .code-proof/breeze/
-# holds proof runs pinned by freeze hashes, so hooks leave it as run.
+# holds proof runs pinned by freeze hashes, so hooks leave it alone.
 exclude: ^(third_party/|java/src/|data/|build/|\.code-proof/breeze/)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
