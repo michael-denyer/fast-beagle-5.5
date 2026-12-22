@@ -23,17 +23,17 @@ static const char *five[][3] = {
 
 typedef struct {
     const window_writer *ww;
+    int n_samples;
     const marker *mks;   /* FIVE_ITEMS * 5, in record order */
 } five_ctx;
 
 static int build_five(const void *ctx, int item, out_rec *recs) {
     const five_ctx *c = ctx;
-    const samples *s = c->ww->samples;
     for (int m = 0; m < 5; ++m) {
         out_rec *r = &recs[m];
         out_rec_kind kind = m == 0 ? OUT_PHASED : m == 2 ? OUT_GENOTYPED : OUT_IMPUTED;
         window_writer_rec_begin(c->ww, r, &c->mks[item * 5 + m], kind);
-        for (int j = 0; j < s->n; ++j) {
+        for (int j = 0; j < c->n_samples; ++j) {
             if (m == 0) {
                 window_writer_rec_gt(r, j == 1 ? 1 : 0, 1);
             } else {
@@ -74,9 +74,8 @@ int main(int argc, char **argv) {
         .bgen = (bgen_mode)atoi(argv[2]), .bgen_bits = 16, .bgen_chr_set = 22};
     run_outputs *out = run_outputs_new(&p);
     run_outputs_stage(out, &p);
-    window_writer ww;
-    window_writer_open(&ww, &p, out, &s);
-    window_writer_print_records(&ww, 0, 0, NULL, NULL, NULL);
+    window_writer *ww = window_writer_open(&p, out, &s);
+    window_writer_print_records(ww, 0, 0, NULL, NULL, NULL);
 
     marker mks[FIVE_ITEMS * 5];
     for (int i = 0; i < FIVE_ITEMS * 5; ++i) {
@@ -85,8 +84,8 @@ int main(int argc, char **argv) {
                 five[i % 5][0], five[i % 5][1], five[i % 5][2]);
         marker_parse(&mks[i], line, (size_t)len);
     }
-    five_ctx fc = {&ww, mks};
-    window_writer_print_records(&ww, FIVE_ITEMS, 5, build_five, NULL, &fc);
+    five_ctx fc = {ww, s.n, mks};
+    window_writer_print_records(ww, FIVE_ITEMS, 5, build_five, NULL, &fc);
     for (int i = 0; i < FIVE_ITEMS * 5; ++i) marker_free(&mks[i]);
 
     gt_rec *recs = calloc(PHASED_MARKERS, sizeof *recs);
@@ -98,12 +97,12 @@ int main(int argc, char **argv) {
         targ[m] = &recs[m];
     }
     window w = {.n_targ = PHASED_MARKERS, .targ = targ};
-    window_writer_print_phased(&ww, &w, 0, PHASED_MARKERS, (phased_view){allele, NULL});
+    window_writer_print_phased(ww, &w, 0, PHASED_MARKERS, (phased_view){allele, NULL});
     for (int m = 0; m < PHASED_MARKERS; ++m) marker_free(&recs[m].marker);
     free(targ);
     free(recs);
 
-    window_writer_close(&ww);
+    window_writer_close(ww);
     run_outputs_free(out);
     return 0;
 }

@@ -12,35 +12,21 @@
 #ifndef MAIN_WINDOW_WRITER_H
 #define MAIN_WINDOW_WRITER_H
 
-#include <htslib/bgzf.h>
 #include <htslib/kstring.h>
 
-#include "bgen/bgen_writer.h"
 #include "main/par.h"
-#include "main/vcf_index.h"
+#include "main/run_outputs.h"
 #include "vcf/samples.h"
 #include "vcf/sliding_window.h"
 
 /* The output VCF, <out>.vcf.gz, compressed with BGZF, its index when
- * tbi=true, and the BGEN output when bgen= is set. Only window_writer.c reads the fields. */
-typedef struct {
-    BGZF *out;
-    const char *path;   /* borrowed from the run outputs */
-    const samples *samples;
-    kstring_t line;
-    bgen_writer *bgen;   /* NULL without bgen= */
-    vcf_index *index;    /* NULL without tbi=true */
-    uint64_t n_written;  /* uncompressed bytes */
-    bool ap, gp;
-    int n_haps;
-    int nthreads;
-    kstring_t hom_ref[5];
-} window_writer;
+ * tbi=true, and the BGEN output when bgen= is set. */
+typedef struct window_writer window_writer;
 
 /* new WindowWriter(par, samples): writes the meta-information and header
  * lines, including the DS and INFO lines Beagle writes even when it only
  * phases. Opens the BGEN output when bgen= is set. */
-void window_writer_open(window_writer *ww, const par *p, const run_outputs *out, const samples *s);
+window_writer *window_writer_open(const par *p, const run_outputs *out, const samples *s);
 /* Before a window's work: fails now if the outputs cannot take its first
  * target marker. */
 void window_writer_begin_window(window_writer *ww, const window *w);
@@ -57,7 +43,7 @@ typedef struct {
     out_rec_kind kind;
     kstring_t info;
     kstring_t fields;
-    bgen_rec *bgen;   /* NULL without bgen= */
+    struct bgen_rec *bgen;   /* NULL without bgen= */
     int n_alleles, n_samples, hap_cnt;
     float *sum_al_probs, *sum_al_probs2;
     uint64_t digest;
