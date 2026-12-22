@@ -62,5 +62,5 @@ repos:
         name: The docs name only make check targets that exist
         entry: tests/check-doc-targets.sh
         language: script
-        files: (^Makefile|\.md|_test\.c|^tests/check-doc-targets\.sh)$
+        always_run: true  # a commit that only deletes a test passes no file
         pass_filenames: false

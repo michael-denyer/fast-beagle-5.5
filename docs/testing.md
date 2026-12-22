@@ -340,7 +340,7 @@ When the shortage is over, unset the variable first and then remove the runner. 
 
 ## Run the lint hooks
 
-`.pre-commit-config.yaml` runs actionlint, zizmor, shellcheck, ruff, typos, markdownlint, the standard file checks `release/check-version.sh`, which fails when `CITATION.cff` and the conda recipe name different versions ([release.md](release.md)), and `tests/check-doc-targets.sh`, which fails when a Markdown file names a `make check-` target that does not exist. It skips `third_party/`, `java/src/` and `src/jcompat/fdlibm/`, which stay as upstream wrote them. Install [prek](https://github.com/j178/prek) (`brew install prek`), then:
+`.pre-commit-config.yaml` runs actionlint, zizmor, shellcheck, ruff, typos, markdownlint, the standard file checks, `release/check-version.sh`, which fails when `CITATION.cff` and the conda recipe name different versions ([release.md](release.md)), and `tests/check-doc-targets.sh`, which fails when a Markdown file names a `make check-` target that does not exist. It skips `third_party/`, `java/src/` and `src/jcompat/fdlibm/`, which stay as upstream wrote them. Install [prek](https://github.com/j178/prek) (`brew install prek`), then:
 
 ```bash
 prek install              # run the hooks on every commit
