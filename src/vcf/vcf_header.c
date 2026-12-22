@@ -10,7 +10,6 @@
  */
 #include "vcf/vcf_header.h"
 
-#include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,11 +125,7 @@ void vcf_header_read(vcf_header *h, line_reader *r, kstring_t *first_line, const
     int n_lines = 0, cap = 0;
     bool have = line_reader_next(r, first_line);
     while (have && first_line->l > 0 && first_line->s[0] == '#') {
-        if (n_lines == cap) {
-            if (cap > INT_MAX / 2) util_oom();
-            cap = cap == 0 ? 16 : 2 * cap;
-            lines = util_realloc(lines, (size_t)cap * sizeof *lines);
-        }
+        lines = util_grow(lines, n_lines, &cap, 16, sizeof *lines);
         lines[n_lines++] = util_strndup(first_line->s, first_line->l);
         have = line_reader_next(r, first_line);
     }

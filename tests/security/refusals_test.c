@@ -42,6 +42,13 @@ static void *tracked_realloc(void *p, size_t size) {
     return util_realloc(p, size);
 }
 
+static void *tracked_grow(void *v, int n, int *cap, int first, size_t size) {
+    int old_cap = *cap;
+    v = util_grow(v, n, cap, first, size);
+    if (*cap != old_cap) record_alloc((size_t)*cap * size);
+    return v;
+}
+
 static char *tracked_strndup(const char *s, size_t n) {
     record_alloc(n + 1);
     return util_strndup(s, n);
@@ -49,10 +56,12 @@ static char *tracked_strndup(const char *s, size_t n) {
 
 #define util_malloc tracked_malloc
 #define util_realloc tracked_realloc
+#define util_grow tracked_grow
 #define util_strndup tracked_strndup
 #include "bref/bref3_it.c"
 #undef util_malloc
 #undef util_realloc
+#undef util_grow
 #undef util_strndup
 
 static void write_be32(FILE *f, int32_t v) {

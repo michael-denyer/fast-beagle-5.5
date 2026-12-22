@@ -9,6 +9,7 @@
  */
 #include "blbutil/utilities.h"
 
+#include <limits.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -109,6 +110,13 @@ void *util_realloc(void *p, size_t size) {
     p = realloc(p, size == 0 ? 1 : size);
     if (p == NULL) util_oom();
     return p;
+}
+
+void *util_grow(void *v, int n, int *cap, int first, size_t size) {
+    if (n < *cap) return v;
+    if (*cap > INT_MAX / 2) util_oom();
+    *cap = *cap == 0 ? first : 2 * *cap;
+    return util_realloc(v, (size_t)*cap * size);
 }
 
 char *util_strndup(const char *s, size_t n) {

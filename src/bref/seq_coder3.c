@@ -133,10 +133,7 @@ bool seq_coder3_add(seq_coder3 *c, ref_gt_rec *rec) {
     const hap_lists *lists = ref_gt_rec_lists(rec);
     if (lists == NULL) util_exit("java.lang.IllegalArgumentException: class vcf.HapRefGTRec");
     if (!set_allele_map(c, lists)) return false;
-    if (c->n_recs == c->cap_recs) {
-        c->cap_recs = c->cap_recs == 0 ? 64 : 2 * c->cap_recs;
-        c->recs = util_realloc(c->recs, (size_t)c->cap_recs * sizeof *c->recs);
-    }
+    c->recs = util_grow(c->recs, c->n_recs, &c->cap_recs, 64, sizeof *c->recs);
     c->recs[c->n_recs++] = rec;
     for (int a = 0; a < lists->n_alleles; ++a) {
         for (int k = 0; k < lists->haps[a].n; ++k) {

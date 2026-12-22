@@ -42,10 +42,7 @@ typedef struct {
 } ref_list;
 
 static void targ_add(targ_list *l, gt_rec *rec) {
-    if (l->n == l->cap) {
-        l->cap = l->cap == 0 ? 1024 : 2 * l->cap;
-        l->v = util_realloc(l->v, (size_t)l->cap * sizeof *l->v);
-    }
+    l->v = util_grow(l->v, l->n, &l->cap, 1024, sizeof *l->v);
     l->v[l->n++] = rec;
 }
 
