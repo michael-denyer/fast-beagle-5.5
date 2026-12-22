@@ -40,7 +40,7 @@ jobs:
       tier: ${{ steps.plan.outputs.tier }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
       mutations: ${{ steps.plan.outputs.mutations }}
-      groups: ${{ steps.plan.outputs.groups }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -74,49 +74,43 @@ jobs:
           # tier skips the check job, so any valid tier keeps the matrix well formed.
           plan_tier=$tier
           [ "$plan_tier" != none ] || plan_tier=full
-          groups=$(GATE_LIST_GROUPS=1 GATE_TIER="$plan_tier" tests/gate-steps.sh . \
-                   | jq -Rsc 'split("\n") | map(select(length > 0))')
-          echo "run=$run tier=$tier fuzz=$fuzz mutations=$mutations groups=$groups"
-          { echo "run=$run"; echo "tier=$tier"; echo "fuzz=$fuzz"; echo "mutations=$mutations"; echo "groups=$groups"; } >> "$GITHUB_OUTPUT"
+          jobs=$(GATE_LIST_GROUPS=1 GATE_TIER="$plan_tier" tests/gate-steps.sh . | jq -Rsc --arg event "$EVENT" '
+            split("\n") | map(select(length > 0))
+            | map(select(. != "tsan") | {runner: "ubuntu-24.04", group: ., groups: .})
+              + if $event == "pull_request" or $event == "workflow_dispatch"
+                then [{runner: "macos-latest", group: "all", groups: (. - ["cases", "java-jar", "java-source"] | join(" "))}]
+                else [] end')
+          echo "run=$run tier=$tier fuzz=$fuzz mutations=$mutations jobs=$jobs"
+          { echo "run=$run"; echo "tier=$tier"; echo "fuzz=$fuzz"; echo "mutations=$mutations"; echo "jobs=$jobs"; } >> "$GITHUB_OUTPUT"
 
-  # One job per runner and check group of tests/gate-steps.sh; the setup
-  # checks (the fixtures and the C build) run in every job. The cases check
-  # tests shell logic that behaves the same on both runners but takes minutes
-  # longer on macOS, so it runs on Linux only. The java-jar and java-source
-  # groups run Java alone against recorded hashes that do not depend on the
-  # runner, so they run on Linux only too, which keeps the macOS jobs within
-  # the five that run at once. ThreadSanitizer runs on macOS only (see
-  # tests/check-tsan.sh). The nightly run has no macOS jobs. When GitHub could
-  # not start one, the unattended run failed, and with no pass to skip on, the
-  # next nightly ran the whole full tier again.
+  # On Linux, one job per check group of tests/gate-steps.sh; the setup checks
+  # (the fixtures and the C build) run in every job. On macOS, one job runs its
+  # groups in turn, on pull requests and manual runs only. GitHub's macOS
+  # runners are short: a job that gets none is cancelled and fails the gate, so
+  # each extra macOS job is another chance to fail (see docs/testing.md). The
+  # cases check tests shell logic that behaves the same on both runners but
+  # takes minutes longer on macOS, and the java-jar and java-source groups run
+  # Java alone against recorded hashes that do not depend on the runner, so
+  # those three run on Linux only. ThreadSanitizer runs on macOS only (see
+  # tests/check-tsan.sh).
   check:
     name: check (${{ matrix.runner }}, ${{ matrix.group }})
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.runner == 'macos-latest' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04"]') }}
-        group: ${{ fromJSON(needs.plan.outputs.groups) }}
-        exclude:
-          - runner: macos-latest
-            group: cases
-          - runner: macos-latest
-            group: java-jar
-          - runner: macos-latest
-            group: java-source
-          - runner: ubuntu-24.04
-            group: tsan
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
     # The repository variable MACOS_RUNNER, a JSON runs-on value, moves the
-    # macOS jobs off macos-latest, for times when GitHub's macOS runners are
-    # short (see docs/testing.md). It moves pushes to main, manual runs, and
-    # pull requests that the owner opens from a branch of this repository.
-    # Every other run, including pull requests from forks or from Dependabot,
-    # stays on macos-latest.
+    # macOS job off macos-latest, for times when GitHub's macOS runners are
+    # short (see docs/testing.md). It moves manual runs, and pull requests that
+    # the owner opens from a branch of this repository. Every other run,
+    # including pull requests from forks or from Dependabot, stays on
+    # macos-latest.
     runs-on: >-
       ${{ matrix.runner == 'macos-latest' && vars.MACOS_RUNNER != '' && (
-      contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) ||
+      github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == github.repository_owner)) &&
       fromJSON(vars.MACOS_RUNNER) || matrix.runner }}
@@ -133,7 +127,7 @@ jobs:
           echo "7ded2a083cf6863e997099d1adf5e4b86ad6b5112d2934e2b020cfd77f9bdaeb  plink2.zip" | sha256sum -c -
           unzip -o plink2.zip plink2 -d "$RUNNER_TEMP/plink2"
       - name: Install plink2 (macOS)
-        if: runner.os == 'macOS' && matrix.group == 'bgen' && needs.plan.outputs.tier == 'full'
+        if: runner.os == 'macOS' && needs.plan.outputs.tier == 'full'
         run: |
           curl -fSL -o plink2.zip https://s3.amazonaws.com/plink2-assets/alpha7/plink2_mac_arm64_20260919.zip
           echo "04be4b865ad4b79a61b61ba2eb7468b4dbf62674dc5f7c94484fe0e5471539e4  plink2.zip" | shasum -a 256 -c -
@@ -141,11 +135,17 @@ jobs:
       - name: Gate
         env:
           GATE_TIER: ${{ needs.plan.outputs.tier }}
-          GATE_GROUP: ${{ matrix.group }}
+          GROUPS_TO_RUN: ${{ matrix.groups }}
           GATE_FUZZ: ${{ needs.plan.outputs.fuzz }}
           # The mutations give the same verdict on both runners.
           TLA_MUTATIONS: ${{ needs.plan.outputs.mutations == 'true' && runner.os == 'Linux' && '1' || '' }}
-        run: PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh .
+        run: |
+          failed=0
+          for group in $GROUPS_TO_RUN; do
+            echo "group $group"
+            GATE_GROUP="$group" PLINK2="$RUNNER_TEMP/plink2/plink2" tests/gate-steps.sh . || failed=1
+          done
+          exit "$failed"
       - name: Tail of every check log
         if: failure()
         run: tail -n 40 build/check-*.log
