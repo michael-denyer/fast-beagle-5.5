@@ -289,7 +289,7 @@ src/vcf/block_reader.c:133: read_batches holds &r->mutex and calls read_lines > 
 - `util_oom` does not count, because it exits without unwinding.
 - A callee may unlock its caller's mutex and then call `util_exit` in the same block, as `seam_file` in `src/blbutil/trace.c` does.
 - The check reads text, so it is strict where it cannot tell. Functions that share a name count as one function. A call through a struct member or a parameter counts as a call that reaches `util_exit`.
-- It does not see a call through a local function-pointer variable.
+- It does not see a call through a local or file-scope function-pointer variable, such as the opener that `trace_init` stores.
 
 The script also runs its own cases, which are small C fragments that must pass or fail.
 
