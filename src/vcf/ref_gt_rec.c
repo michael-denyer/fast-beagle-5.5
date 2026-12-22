@@ -155,7 +155,7 @@ void seq_group_release(seq_group *g) {
 }
 
 void ref_gt_rec_set_allele_coded(ref_gt_rec *rec, hap_lists lists) {
-    rec->kind = REF_ALLELE_CODED;
+    assert(rec->kind == REF_ALLELE_CODED && rec->lists.haps == NULL);
     rec->lists = lists;
 }
 

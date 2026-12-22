@@ -69,8 +69,8 @@ static inline const seq_coding *ref_gt_rec_seqs(const ref_gt_rec *rec) {
 /* RefGTRec.alleleRefGTRec(new VcfRecGTParser(header, line, parser)). Exits with
  * Java's message on an unphased or missing genotype or a format error. */
 void ref_gt_rec_parse(ref_gt_rec *rec, const char *line, size_t len, const vcf_header *h);
-/* RefGTRec.alleleRefGTRec(marker, samples, hapIndices): give a new record its
- * alleles. Takes ownership of the lists. */
+/* RefGTRec.alleleRefGTRec(marker, samples, hapIndices): give a zeroed record
+ * its alleles. Takes ownership of the lists. */
 void ref_gt_rec_set_allele_coded(ref_gt_rec *rec, hap_lists lists);
 /* SeqCoder3.getCompressedList and Bref3Reader.readHapRecord: replace an
  * allele-coded record's haplotype lists with a sequence coding. Retains g and

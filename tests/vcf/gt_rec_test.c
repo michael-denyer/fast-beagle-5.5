@@ -101,7 +101,7 @@ static void check_ref(const ref_gt_rec *rec, const char *class_name, int major, 
     for (int h = 0; h < N_HAPS; ++h) assert(ref_gt_rec_get(rec, h) == alleles[h]);
 
     int haps[N_HAPS], got[N_HAPS], n = 0;
-    for (int h = 1; h < N_HAPS; h += 3) haps[n++] = h;
+    for (int h = 1; h < N_HAPS; h += 2) haps[n++] = h;
     ref_gt_rec_alleles(rec, haps, n, got);
     for (int i = 0; i < n; ++i) assert(got[i] == alleles[haps[i]]);
 
