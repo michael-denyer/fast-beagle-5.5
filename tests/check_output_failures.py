@@ -382,8 +382,7 @@ class OutputFailures(unittest.TestCase):
                         self.assertIsNone(proc.poll(), "exited before writing the staged VCF")
                         self.assertLess(time.monotonic(), deadline, "staged VCF never appeared")
                         time.sleep(0.05)
-                    # The first handler blocks these on its thread, so the second
-                    # lands on another thread while the first is removing files.
+                    # The second arrives while the first is removing files.
                     proc.send_signal(signal.SIGTERM)
                     time.sleep(0.2)
                     proc.send_signal(signal.SIGTERM)
@@ -421,7 +420,7 @@ class OutputFailures(unittest.TestCase):
                     self.assertIsNone(proc.poll(), "exited before staging")
                     self.assertLess(time.monotonic(), deadline, "private directory never appeared")
                     time.sleep(0.01)
-                # mkdtemp has returned and the handlers are not yet installed.
+                # mkdtemp has returned and nothing takes interrupts yet.
                 proc.send_signal(signal.SIGTERM)
                 self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
             finally:
@@ -466,43 +465,80 @@ class OutputFailures(unittest.TestCase):
             self.assertFalse(list(root.glob("result.tmp.*")))
             self.assertEqual(prefix.with_suffix(".vcf.gz").read_bytes(), previous)
 
-    def test_exit_during_publication_keeps_staged_files(self):
+    def test_interrupt_while_creating_index_removes_private_directory(self):
         if sys.platform != "darwin":
-            self.skipTest("ends the process from a second thread with a macOS interposer")
-        exit_after_backup = (
-            "#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n"
-            "static void *end(void *arg) { (void)arg; exit(1); }\n"
-            "static int replacement_rename(const char *from, const char *to) {\n"
-            "    int r = rename(from, to);\n"
-            '    if (r == 0 && strstr(to, "/old.")) {\n'
-            "        pthread_t t;\n        pthread_create(&t, NULL, end, NULL);\n        for (;;) pause();\n    }\n"
+            self.skipTest("slows open and unlink with a macOS interposer")
+        # Main creates the staged index after the cleanup's unlink of it and before its rmdir.
+        create_during_cleanup = (
+            "#include <fcntl.h>\n#include <signal.h>\n#include <stdarg.h>\n#include <string.h>\n#include <unistd.h>\n"
+            "static int replacement_open(const char *path, int flags, ...) {\n"
+            "    va_list ap;\n    va_start(ap, flags);\n"
+            "    int mode = flags & O_CREAT ? va_arg(ap, int) : 0;\n    va_end(ap);\n"
+            '    if (strstr(path, "/new.vcf.gz.tbi")) {\n'
+            "        kill(getpid(), SIGTERM);\n        usleep(300000);\n    }\n"
+            "    return open(path, flags, mode);\n}\n"
+            "static int replacement_unlink(const char *path) {\n"
+            "    int r = unlink(path);\n"
+            '    if (strstr(path, "/new.vcf.gz.tbi")) usleep(600000);\n'
             "    return r;\n}\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prefix = root / "result"
-            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
-            self.assertEqual(first.returncode, 0, first.stderr)
             # Bytes no rerun writes, so the checks below tell the old file from a new one.
             previous = b"previous run\n"
             prefix.with_suffix(".vcf.gz").write_bytes(previous)
             rerun = run(
-                {"gt": ROOT / "data/ref.vcf.gz", "out": prefix},
-                env=interposer(root / "exit.dylib", exit_after_backup, "rename"),
+                {"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "tbi": "true"},
+                env=interposer(root / "create.dylib", create_during_cleanup, "open", "unlink"),
             )
-            self.assertEqual(rerun.returncode, 1, rerun.stderr)
-            # The old VCF was set aside, so the new one it had not installed must stay beside it.
-            (staged,) = root.glob("result.tmp.*")
-            self.assertEqual((staged / "old.vcf.gz").read_bytes(), previous)
-            self.assertTrue((staged / "new.vcf.gz").is_file())
+            self.assertEqual(rerun.returncode, -signal.SIGTERM, rerun.stderr)
+            self.assertFalse(list(root.glob("result.tmp.*")))
+            self.assertEqual(prefix.with_suffix(".vcf.gz").read_bytes(), previous)
+
+    def test_exit_or_interrupt_during_publication_waits_for_it(self):
+        if sys.platform != "darwin":
+            self.skipTest("ends the run inside rename with a macOS interposer")
+        # Main is still in rename, with the old VCF set aside, when the run is told to end.
+        # Main then stops where it joins the reader threads, so it cannot finish the run first.
+        end_after_backup = (
+            "#include <dlfcn.h>\n#include <pthread.h>\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+            "#include <string.h>\n#include <unistd.h>\n"
+            "static int ending;\n"
+            "static void *report(void *arg) {\n"
+            '    ((void (*)(const char *, ...))dlsym(RTLD_DEFAULT, "util_exit"))("injected error");\n'
+            "    return arg;\n}\n"
+            "static int replacement_rename(const char *from, const char *to) {\n"
+            "    int r = rename(from, to);\n"
+            '    if (r == 0 && strstr(to, "/old.")) {\n'
+            "        pthread_t t;\n        ending = 1;\n"
+            '        if (getenv("END_BY_SIGNAL")) kill(getpid(), SIGTERM);\n'
+            "        else pthread_create(&t, NULL, report, NULL);\n"
+            "        usleep(500000);\n    }\n"
+            "    return r;\n}\n"
+            "static int replacement_pthread_join(pthread_t t, void **result) {\n"
+            "    while (ending) pause();\n    return pthread_join(t, result);\n}\n"
+        )
+        for extra, status in (({}, 1), ({"END_BY_SIGNAL": "1"}, -signal.SIGTERM)):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                vcf = root / "result.vcf.gz"
+                vcf.write_bytes(b"previous run\n")
+                rerun = run(
+                    {"gt": ROOT / "data/ref.vcf.gz", "out": root / "result"},
+                    env={**interposer(root / "end.dylib", end_after_backup, "rename", "pthread_join"), **extra},
+                )
+                self.assertEqual(rerun.returncode, status, rerun.stderr)
+                self.assertTrue(gzip.decompress(vcf.read_bytes()).startswith(b"##fileformat=VCF"))
+                self.assertFalse(list(root.glob("result.tmp.*")))
 
     def test_error_on_another_thread_at_publication_removes_private_directory(self):
         if sys.platform != "darwin":
             self.skipTest("reports an error from a second thread with a macOS interposer")
-        # The last check before the claim starts a thread that calls util_exit and
+        # The last check before publication starts a thread that calls util_exit and
         # waits until it has passed util_exit's report check. That thread then
-        # sleeps in its fflush, so main claims before its exit() discards.
-        report_at_claim = (
+        # sleeps in its fflush, so main takes the lock before its exit() discards.
+        report_at_publication = (
             "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdbool.h>\n#include <stdio.h>\n"
             "#include <string.h>\n#include <sys/stat.h>\n#include <unistd.h>\n"
             "static __thread bool reporter;\n"
@@ -530,7 +566,7 @@ class OutputFailures(unittest.TestCase):
             prefix.with_suffix(".vcf.gz").write_bytes(previous)
             rerun = run(
                 {"gt": ROOT / "data/ref.vcf.gz", "out": prefix},
-                env=interposer(root / "report.dylib", report_at_claim, "chmod", "fflush"),
+                env=interposer(root / "report.dylib", report_at_publication, "chmod", "fflush"),
             )
             self.assertEqual(rerun.returncode, 1, rerun.stderr)
             self.assertIn("injected error", rerun.stderr)

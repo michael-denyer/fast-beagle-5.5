@@ -5,9 +5,9 @@
 # properties. Downloads this platform's everystate EVERYSTATE_VERSION into data/,
 # checked against its sha256.
 #
-# A spec with a tla/<Spec>.matrix also runs that matrix's witness runs, each
-# of which must reach the state its reach line names. With TLA_MUTATIONS=1 it
-# also checks that the runs catch every bug in tla/<Spec>.mutations. Both use
+# A spec with a tla/<Spec>.matrix takes its runs from that file, whose reach
+# lines name states that a run must reach. With TLA_MUTATIONS=1 it also checks
+# that the runs catch every bug in tla/<Spec>.mutations. Both use
 # the runners of agent-formal-verify at FORMAL_VERIFY_COMMIT, which needs git
 # and Python 3.9 or later and is fetched into data/.
 #
@@ -83,12 +83,12 @@ formal_verify_scripts() {
   echo "$dir/skills/formal-verify/scripts"
 }
 
-# matrix_checks <Spec>: the witness runs of tla/<Spec>.matrix and, with
+# matrix_checks <Spec>: the runs of tla/<Spec>.matrix and, with
 # TLA_MUTATIONS=1, the mutations in tla/<Spec>.mutations.
 matrix_checks() {
   local spec=$1 scripts
   scripts=$(formal_verify_scripts) || { echo "FAIL fetch agent-formal-verify $FORMAL_VERIFY_COMMIT"; fail=1; return; }
-  TLC_ENGINE=everystate EVERYSTATE="$ES" bash "$scripts/tlc-matrix.sh" "$ROOT/tla/$spec.matrix" witness || fail=1
+  TLC_ENGINE=everystate EVERYSTATE="$ES" bash "$scripts/tlc-matrix.sh" "$ROOT/tla/$spec.matrix" || fail=1
   if [ "${TLA_MUTATIONS:-}" = 1 ]; then
     TLC_ENGINE=everystate EVERYSTATE="$ES" python3 "$scripts/mutate.py" "$ROOT/tla/$spec.mutations" || fail=1
   fi
@@ -173,64 +173,6 @@ EOF
 }
 
 OutputCleanup() {
-  # tla/OutputCleanup.matrix's constant sets, each checked against every property.
-  # N Existed WriteIndex Others OthersExit Signals ErrorBeforePub RenameFails RestoreFails Start
-  while read -r n existed index others exits signals error rename restore start; do
-    check OutputCleanup "n=$n existed=$existed index=$index others=$others exit=$exits signals=$signals error=$error rename=$rename restore=$restore start=$start" \
-      "TypeOK OneCleanup BackupsSurvive OnlyPrivateRemoved ErrorKeepsOld SignalCleans InterruptKeeps NewNotLost ErrorRemovesDir SuccessPublishes RollbackRestores ExitEndsCleanly" \
-      "Terminates" <<EOF
-  N = $n
-  Existed = $existed
-  WriteIndex = $index
-  Others = $others
-  OthersExit = $exits
-  Signals = $signals
-  ErrorBeforePub = $error
-  RenameFails = $rename
-  RestoreFails = $restore
-  Start = "$start"
-EOF
-  done <<'RUNS'
-2 {1,2} FALSE {r1} FALSE 0 FALSE FALSE FALSE stage
-3 {2} TRUE {r1} FALSE 0 FALSE FALSE FALSE write
-3 {1,2,3} TRUE {r1} FALSE 0 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} TRUE 2 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE write
-2 {1,2} TRUE {r1} FALSE 1 TRUE FALSE FALSE stage
-2 {1,2} TRUE {r1} FALSE 1 FALSE TRUE FALSE publish
-3 {2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
-2 {1,2} TRUE {r1} TRUE 0 TRUE FALSE FALSE write
-2 {1,2} TRUE {r1} TRUE 0 FALSE TRUE FALSE publish
-2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE TRUE publish
-2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE TRUE publish
-2 {1,2} TRUE {r1} FALSE 0 TRUE TRUE FALSE publish
-3 {2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
-2 {1,2} TRUE {r1,r2} TRUE 1 FALSE FALSE FALSE publish
-2 {2} FALSE {r1} FALSE 2 FALSE FALSE FALSE publish
-2 {2} FALSE {r1} FALSE 1 TRUE FALSE FALSE publish
-2 {2} FALSE {r1} TRUE 0 FALSE FALSE FALSE publish
-2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE publish
-2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE write
-2 {2} FALSE {r1} FALSE 0 FALSE TRUE FALSE publish
-2 {2} FALSE {r1} FALSE 0 FALSE TRUE TRUE publish
-2 {2} FALSE {r1} FALSE 0 FALSE FALSE FALSE publish
-3 {1,2,3} TRUE {r1} FALSE 0 TRUE FALSE FALSE stage
-2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} FALSE 2 FALSE FALSE FALSE publish
-2 {2} FALSE {r1} FALSE 1 FALSE FALSE FALSE stage
-2 {2} FALSE {} FALSE 1 TRUE FALSE FALSE publish
-2 {2} FALSE {r1} TRUE 1 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE publish
-3 {1,2,3} TRUE {r1} FALSE 2 FALSE TRUE FALSE publish
-2 {1,2} TRUE {r1} FALSE 0 FALSE FALSE FALSE stage
-2 {1,2} TRUE {r1} FALSE 1 FALSE FALSE FALSE stage
-2 {1,2} TRUE {r1} TRUE 0 FALSE FALSE FALSE write
-2 {1,2} TRUE {r1,r2} TRUE 0 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} FALSE 0 TRUE FALSE FALSE write
-2 {1,2} TRUE {r1} TRUE 1 FALSE FALSE FALSE publish
-2 {1,2} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
-3 {3} TRUE {r1} FALSE 0 FALSE TRUE FALSE publish
-RUNS
   matrix_checks OutputCleanup
 }
 
