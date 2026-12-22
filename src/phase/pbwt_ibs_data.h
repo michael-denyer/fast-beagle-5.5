@@ -50,4 +50,55 @@ void pbwt_batch_init(pbwt_batch *b, const pbwt_ibs_data *data, const coded_steps
 bool pbwt_batch_next(pbwt_batch *b);
 void pbwt_batch_free(pbwt_batch *b);
 
+static inline int min_int(int a, int b) {
+    return a < b ? a : b;
+}
+
+static inline int max_int(int a, int b) {
+    return a > b ? a : b;
+}
+
+/* The neighbour search both stages run once per haplotype and step. It is
+ * inline because calls into another file cost phasing 0.5% more instructions. */
+typedef struct {
+    int u, v;   /* [u, v) in PBWT order */
+} hap_interval;
+
+/* Beagle's one-edge-at-a-time search outward from position i, at most limit
+ * wide, while either edge's match still covers step. The matches at d[0] and
+ * d[n_haps] must not cover step, so the search stops there. */
+static inline hap_interval pbwt_scan_interval(const int *d, int i, int step, int limit, bool bwd) {
+    int u = i, v = i + 1;
+    int left = d[u], right = d[v];
+    if (bwd) {
+        while (v - u < limit && (step <= left || step <= right)) {
+            if (left <= right) right = min_int(d[++v], right);
+            else left = min_int(d[--u], left);
+        }
+    } else {
+        while (v - u < limit && (left <= step || right <= step)) {
+            if (right <= left) right = max_int(d[++v], right);
+            else left = max_int(d[--u], left);
+        }
+    }
+    return (hap_interval){u, v};
+}
+
+/* Scanning a[u..v) cyclically from a random start, the first haplotype
+ * outside a[i]'s sample and not IBS2 with it at step, or -1. */
+static inline int pbwt_select_hap(const fixed_phase_data *fpd, int step, const int *a, int i, int u, int v, jrandom *r) {
+    int n = v - u;
+    if (n <= 1) return -1;
+    int m_start = steps_start(&fpd->stage1_steps, step);
+    int m_incl_end = fpd->stage1_steps.ends[step] - 1;
+    int index = u + jrandom_next_int_bound(r, n);
+    for (int j = 0; j < n; ++j, ++index) {
+        if (index == v) index = u;
+        if (index != i && !ibs2_are_ibs2(&fpd->stage1_ibs2, a[i] >> 1, a[index] >> 1, m_start, m_incl_end)) {
+            return a[index];
+        }
+    }
+    return -1;
+}
+
 #endif
