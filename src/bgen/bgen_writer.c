@@ -41,10 +41,6 @@ static void write_bytes(bgen_writer *bw, const void *p, size_t n) {
     if (fwrite(p, 1, n, bw->bgen) != n) util_exit("Error writing %s", bw->bgen_path);
 }
 
-static FILE *open_file(const run_outputs *out, run_output_file file) {
-    return run_outputs_open_stream(out, file);
-}
-
 bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const samples *s) {
     if (p->bgen == BGEN_PLINK2) {
         for (int j = 0; j < s->n; ++j)
@@ -68,8 +64,8 @@ bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const sample
     bw->n_missing = util_malloc((size_t)(s->n > 0 ? s->n : 1) * sizeof *bw->n_missing);
     for (int j = 0; j < s->n; ++j) bw->n_missing[j] = 0;
     bw->chrom_index = -1;
-    bw->bgen = open_file(out, RUN_OUTPUT_BGEN);
-    bw->info_file = open_file(out, RUN_OUTPUT_INFO);
+    bw->bgen = run_outputs_open_stream(out, RUN_OUTPUT_BGEN);
+    bw->info_file = run_outputs_open_stream(out, RUN_OUTPUT_INFO);
     fputs("CHROM\tPOS\tID\tREF\tALT\tDR2\tAF\tIMP\n", bw->info_file);
 
     uint32_t sample_block_len = 8;
@@ -297,7 +293,7 @@ void bgen_writer_put(bgen_writer *bw, bgen_rec *rec) {
 
 /* ExportOxSample: no phenotypes, FID 0, sex unknown. */
 static void write_sample_file(bgen_writer *bw) {
-    FILE *f = open_file(bw->outputs, RUN_OUTPUT_SAMPLE);
+    FILE *f = run_outputs_open_stream(bw->outputs, RUN_OUTPUT_SAMPLE);
     fputs("ID_1 ID_2 missing sex\n0 0 0 D\n", f);
     double recip = bw->n_variants == 0 ? 0.0 : 1.0 / (double)bw->n_variants;
     char buf[16];
