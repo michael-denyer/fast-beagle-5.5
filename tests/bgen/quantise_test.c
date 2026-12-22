@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "bgen/bgen_writer.h"
+#include "bgen/bgen_internal.h"
 #include "blbutil/utilities.h"
 
 static int failures;

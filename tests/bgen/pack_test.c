@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "bgen/bgen_writer.h"
+#include "bgen/bgen_internal.h"
 
 static int failures;
 
