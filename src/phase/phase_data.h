@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2014-2021 Brian L. Browning
- * Ported to C from Beagle 5.5 (27Feb25) phase/PhaseData.java,
- * phase/EstPhase.java and vcf/MarkerMap.java pRecomb; modified 2026.
+ * Ported to C from Beagle 5.5 (27Feb25) phase/PhaseData.java and
+ * vcf/MarkerMap.java pRecomb; modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
@@ -18,13 +18,12 @@
 #include "phase/fixed_phase_data.h"
 #include "phase/sample_phase.h"
 
-/* The phasing state of a window: each target sample's current phase
- * (EstPhase) and the model parameters, which the iterations update. */
+/* The model parameters of a window, which the iterations update. Java's
+ * PhaseData also holds the EstPhase; here the caller owns both. */
 typedef struct {
     const fixed_phase_data *fpd;
     const par *par;
     int n_samples;
-    sample_phase *phase;
     int64_t seed;
     int it;
     float lr_threshold;
@@ -33,12 +32,14 @@ typedef struct {
     float p_mismatch;
 } phase_data;
 
-/* new PhaseData(fpd, seed). Writes trace seam T3b1. */
+/* new PhaseData(fpd, seed), without its EstPhase. */
 void phase_data_init(phase_data *pd, const fixed_phase_data *fpd, const par *p, int64_t seed);
 void phase_data_free(phase_data *pd);
+/* Trace seam T3b1: the initial parameters and phase. */
+void phase_data_trace_init(const phase_data *pd, const est_phase *est);
 /* Trace seam T3b: the iteration just finished, its swap rate (raw bits), the
  * next LR threshold, and each sample's haplotypes and clusters. */
-void phase_data_trace_iteration(const phase_data *pd, double swap_rate);
+void phase_data_trace_iteration(const phase_data *pd, const est_phase *est, double swap_rate);
 /* PhaseData.incrementIt and advanceToFirstPhasingIt, with the LR threshold
  * for the new iteration. */
 void phase_data_increment_it(phase_data *pd);

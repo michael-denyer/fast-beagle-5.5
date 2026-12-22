@@ -24,13 +24,15 @@
  * Stage-1 markers keep the final stage-1 phase. */
 typedef struct {
     const phase_data *pd;
+    const est_phase *est;  /* the final stage-1 phase */
     int_list **carriers;   /* [marker][allele]: NULL rows for stage-1 markers; unused for alleles FixedPhaseData marks high-frequency */
     pthread_mutex_t *locks; /* per marker, guarding its carrier lists while samples are phased in parallel */
     int *major;            /* per stage-2 marker, the allele of haplotypes in no list */
 } stage2_haps;
 
-/* PhaseLS.runStage2(pd). Writes trace seams T4a, T4b, T4c and T4d. */
-void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd);
+/* PhaseLS.runStage2(pd). s2 borrows pd and est. Writes trace seams T4a, T4b,
+ * T4c and T4d. */
+void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd, const est_phase *est);
 /* Stage2Haps.toGTRecs: target haplotype hap's allele at target marker m, from
  * the final stage-1 phase at stage-1 markers. */
 int stage2_haps_allele(const void *s2, int m, int hap);

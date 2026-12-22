@@ -30,7 +30,7 @@ typedef struct {
 
 /* new LowFreqPhaseIbs(phaseData): builds its own CodedSteps. Writes trace
  * seam T4a. */
-void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd);
+void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd, const est_phase *est);
 void low_freq_phase_ibs_free(low_freq_phase_ibs *lf);
 
 #endif

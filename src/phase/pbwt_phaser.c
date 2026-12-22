@@ -127,8 +127,8 @@ typedef struct {
     fwd_pbwt_phaser *fps;
     int **hap1, **hap2;
     int_list *hets, *miss;
-    sample_phase *phase;
-    int n_samples, block;
+    est_phase *est;
+    int block;
 } init_ctx;
 
 static void phaser_task(void *worker, int j) {
@@ -140,7 +140,7 @@ static void phaser_task(void *worker, int j) {
 static void samples_task(void *worker, int b) {
     const init_ctx *c = worker;
     int s_start = b * c->block;
-    int s_end = s_start + c->block < c->n_samples ? s_start + c->block : c->n_samples;
+    int s_end = s_start + c->block < c->est->n_samples ? s_start + c->block : c->est->n_samples;
     indices(c->fpd, s_start, s_end, c->miss, c->hets);
     for (int s = s_start; s < s_end; ++s) {
         c->hap1[s] = util_malloc((size_t)c->fpd->n_stage1 * sizeof **c->hap1);
@@ -152,7 +152,7 @@ static void samples_task(void *worker, int b) {
         overlap_end = c->fps[j].end;
     }
     for (int s = s_start; s < s_end; ++s) {
-        sample_phase_init(&c->phase[s], s, c->fpd, c->hap1[s], c->hap2[s], c->hets[s].v, c->hets[s].n, c->miss[s].v,
+        sample_phase_init(&c->est->samples[s], s, c->fpd, c->hap1[s], c->hap2[s], c->hets[s].v, c->hets[s].n, c->miss[s].v,
                 c->miss[s].n);
         free(c->hap1[s]);
         free(c->hap2[s]);
@@ -161,8 +161,10 @@ static void samples_task(void *worker, int b) {
     }
 }
 
-sample_phase *pbwt_phaser_init_phase(const fixed_phase_data *fpd, int nthreads, int64_t seed) {
+est_phase *pbwt_phaser_init_phase(const fixed_phase_data *fpd, int nthreads, int64_t seed) {
     int n_samples = fpd_n_targ_haps(fpd) >> 1;
+    est_phase *est = util_malloc(sizeof *est + (size_t)n_samples * sizeof *est->samples);
+    est->n_samples = n_samples;
     int_list *miss = util_malloc((size_t)n_samples * sizeof *miss);
     int_list *hets = util_malloc((size_t)n_samples * sizeof *hets);
     int_list windows = pbwt_phaser_windows(fpd, nthreads);
@@ -170,17 +172,16 @@ sample_phase *pbwt_phaser_init_phase(const fixed_phase_data *fpd, int nthreads, 
     int block = (n_samples + nthreads - 1) / nthreads;
     init_ctx c = {fpd, &windows, seed, util_malloc((size_t)n_windows * sizeof *c.fps),
             util_malloc((size_t)n_samples * sizeof *c.hap1), util_malloc((size_t)n_samples * sizeof *c.hap2), hets, miss,
-            util_malloc((size_t)n_samples * sizeof *c.phase), n_samples, block < 128 ? block : 128};
+            est, block < 128 ? block : 128};
     int n_blocks = (n_samples + c.block - 1) / c.block;
     parallel_for(parallel_threads(nthreads, n_windows), n_windows, &c, 0, phaser_task);
     parallel_for(parallel_threads(nthreads, n_blocks), n_blocks, &c, 0, samples_task);
     for (int j = 0; j < n_windows; ++j) fwd_pbwt_phaser_free(&c.fps[j]);
-    sample_phase *phase = c.phase;
     free(c.fps);
     free(c.hap1);
     free(c.hap2);
     free(windows.v);
     free(hets);
     free(miss);
-    return phase;
+    return est;
 }

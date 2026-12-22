@@ -417,9 +417,10 @@ static void stage2_task(void *worker, int sample) {
     b->kept.n = 0;
 }
 
-static void stage2_haps_init(stage2_haps *s2, const phase_data *pd) {
+static void stage2_haps_init(stage2_haps *s2, const phase_data *pd, const est_phase *est) {
     const fixed_phase_data *fpd = pd->fpd;
     s2->pd = pd;
+    s2->est = est;
     s2->carriers = util_malloc((size_t)fpd->n_markers * sizeof *s2->carriers);
     s2->locks = util_malloc((size_t)fpd->n_markers * sizeof *s2->locks);
     for (int m = 0; m < fpd->n_markers; ++m) {
@@ -489,7 +490,7 @@ int stage2_haps_allele(const void *ctx, int m, int hap) {
     const stage2_haps *s2 = ctx;
     const fixed_phase_data *fpd = s2->pd->fpd;
     if (s2->carriers[m] == NULL) {
-        const sample_phase *sp = &s2->pd->phase[hap >> 1];
+        const sample_phase *sp = &s2->est->samples[hap >> 1];
         int j = fpd->prev_stage1_marker[m];
         return (hap & 1) == 0 ? sample_phase_allele1(sp, j) : sample_phase_allele2(sp, j);
     }
@@ -524,10 +525,10 @@ static void trace_stage2_haps(const stage2_haps *s2) {
     free(s.s);
 }
 
-void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd) {
+void phase_ls_run_stage2(stage2_haps *s2, const phase_data *pd, const est_phase *est) {
     low_freq_phase_ibs ibs;
-    low_freq_phase_ibs_init(&ibs, pd);
-    stage2_haps_init(s2, pd);
+    low_freq_phase_ibs_init(&ibs, pd, est);
+    stage2_haps_init(s2, pd, est);
     stage2_trace *traces = trace_on() ? util_malloc((size_t)pd->n_samples * sizeof *traces) : NULL;
     int n_threads = parallel_threads(pd->par->nthreads, pd->n_samples);
     stage2_baum *workers = util_malloc((size_t)n_threads * sizeof *workers);

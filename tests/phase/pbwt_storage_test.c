@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "blbutil/bit_array.h"
+#include "blbutil/utilities.h"
 #include "phase/low_freq_phase_ibs.h"
 #include "phase/pbwt_ibs_data.h"
 #include "phase/pbwt_phase_ibs.h"
@@ -48,6 +49,12 @@ static int expected(const pbwt_batch *pb, int last, int cap, sample_seg ibs2, in
     return -1;
 }
 
+static est_phase *new_est(int n_samples) {
+    est_phase *est = util_malloc(sizeof *est + (size_t)n_samples * sizeof *est->samples);
+    est->n_samples = n_samples;
+    return est;
+}
+
 static void check(int n_steps, int threads, int n_haps, bool bwd, bool stage2) {
     static uint64_t words[MAX_HAPS][(MAX_STEPS + 7) / 8];
     const uint64_t *haps[MAX_HAPS];
@@ -78,12 +85,12 @@ static void check(int n_steps, int threads, int n_haps, bool bwd, bool stage2) {
     window w = {.targ = records};
     int n_segs[TARGETS];
     sample_seg seg[TARGETS], *segs[TARGETS];
-    sample_phase samples[TARGETS];
+    est_phase *est = new_est(TARGETS);
     for (int i = 0; i < TARGETS; ++i) {
         n_segs[i] = 1;
         seg[i] = ibs2_seg(i, n_steps);
         segs[i] = &seg[i];
-        samples[i] = (sample_phase){.hap1 = words[2 * i], .hap2 = words[2 * i + 1]};
+        est->samples[i] = (sample_phase){.hap1 = words[2 * i], .hap2 = words[2 * i + 1]};
     }
     uint64_t *refs[MAX_HAPS];
     for (int h = 2 * TARGETS; h < n_haps; ++h) refs[h - 2 * TARGETS] = words[h];
@@ -92,14 +99,14 @@ static void check(int n_steps, int threads, int n_haps, bool bwd, bool stage2) {
             .ibs_step = 0.125f, .n_stage1 = n_steps, .stage1_to2 = stage1_to2, .stage1_hap_bits = bits,
             .stage1_steps = {n_steps, ends}, .stage1_ibs2 = {.n_segs = n_segs, .segs = segs}};
     par p = {.nthreads = threads, .burnin = BURNIN, .iterations = ITERATIONS, .buffer = 0.5f};
-    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .phase = samples, .seed = -99999,
+    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = TARGETS, .seed = -99999,
             .it = stage2 ? BURNIN + ITERATIONS : bwd ? 0 : 1};
     phase_snapshot snapshot = {.n_haps = n_haps, .haps = haps};
     coded_steps cs;
     coded_steps_init(&cs, &snapshot, &pd);
     pbwt_phase_ibs pi;
     low_freq_phase_ibs lf;
-    if (stage2) low_freq_phase_ibs_init(&lf, &pd);
+    if (stage2) low_freq_phase_ibs_init(&lf, &pd, est);
     else pbwt_phase_ibs_init(&pi, &pd, &cs, bwd);
     pbwt_ibs_data data;
     pbwt_ibs_data_init(&data, &pd, n_steps);
@@ -131,6 +138,7 @@ static void check(int n_steps, int threads, int n_haps, bool bwd, bool stage2) {
     coded_steps_free(&cs);
     if (stage2) low_freq_phase_ibs_free(&lf);
     else pbwt_phase_ibs_free(&pi);
+    free(est);
 }
 
 /* Compare first-seen hash IDs with the stored rows, including target and
@@ -157,11 +165,12 @@ static void check_codes(int threads) {
     fixed_phase_data fpd = {.win = &w, .n_haps = HAPS, .n_ref_haps = HAPS - 2, .stage1_ref_haps = refs,
             .n_stage1 = N, .stage1_hap_bits = bits, .stage1_steps = {N, ends}};
     par p = {.nthreads = threads};
-    sample_phase sample = {.hap1 = haps[0], .hap2 = haps[1]};
-    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = 1, .phase = &sample};
+    est_phase *est = new_est(1);
+    est->samples[0] = (sample_phase){.hap1 = haps[0], .hap2 = haps[1]};
+    phase_data pd = {.par = &p, .fpd = &fpd, .n_samples = 1};
     coded_steps cs;
     phase_snapshot snapshot;
-    phase_snapshot_init(&snapshot, &pd);
+    phase_snapshot_init(&snapshot, &fpd, est);
     coded_steps_init(&cs, &snapshot, &pd);
     int scratch[HAPS];
     for (int j = 0; j < N; ++j) {
@@ -188,6 +197,7 @@ static void check_codes(int threads) {
     if (snapshot.haps[0] == haps[0] || snapshot.haps[0][0] != haps[0][0] ||
             snapshot.haps[HAPS - 1] != refs[HAPS - 3]) exit(1);
     phase_snapshot_free(&snapshot);
+    free(est);
 }
 
 int main(void) {

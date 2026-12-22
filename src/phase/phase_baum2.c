@@ -17,11 +17,12 @@
 #include "phase/hmm_updater.h"
 #include "phase/marker_cluster.h"
 
-void phase_baum2_init(phase_baum2 *pb, const pbwt_phase_ibs *ibs) {
-    phase_data *pd = ibs->pd;
+void phase_baum2_init(phase_baum2 *pb, const pbwt_phase_ibs *ibs, est_phase *est) {
+    const phase_data *pd = ibs->pd;
     const par *p = pd->par;
     int n_markers = pd->fpd->n_stage1;
     pb->pd = pd;
+    pb->est = est;
     pb->burnin = pd->it < p->burnin;
     pb->lr_threshold = pd->lr_threshold;
     pb->mask_trailing_hets = pb->lr_threshold < 50.0f;
@@ -340,14 +341,14 @@ static void run_fwd(fwd_pass *fp, int n) {
 /* Masks, clusters and builds the states of a sample. False if the sample has
  * nothing left to phase or impute. */
 static bool begin_sample(phase_baum2 *pb, int sample, marker_cluster *mc) {
-    sample_phase *sp = &pb->pd->phase[sample];
+    sample_phase *sp = &pb->est->samples[sample];
     if (pb->mask_trailing_hets) sample_phase_mask_trailing_unphased_hets(sp);
     int n_unph_hets = sp->clust_type_cnt[CLUST_UNPHASED_HET];
     int n_missing_or_masked = sp->clust_type_cnt[CLUST_MISSING_GT] + sp->clust_type_cnt[CLUST_MASKED_HET];
     if (n_missing_or_masked == 0 && n_unph_hets == 0) return false;
     pb->n_swaps = 0;
     pb->swap_haps = false;
-    marker_cluster_init(mc, pb->pd, sample);
+    marker_cluster_init(mc, sp, pb->pd->p_recomb);
     ensure_capacity(pb, mc->n_clusters, n_unph_hets, n_missing_or_masked);
     pb->n_states = basic_phase_states_cluster_states(&pb->states, mc, pb->ref_alleles, pb->mismatch, pb->rows, pb->zero_row);
     return true;

@@ -22,8 +22,8 @@ int_list pbwt_phaser_windows(const fixed_phase_data *fpd, int nthreads);
 
 /* PbwtPhaser.initPhase(fpd, seed): each target sample's initial phase from
  * forward PBWT phasers over those windows, window j seeded with seed + j and
- * aligned to the previous window at a heterozygote in their overlap. Returns
- * one SamplePhase per target sample. */
-sample_phase *pbwt_phaser_init_phase(const fixed_phase_data *fpd, int nthreads, int64_t seed);
+ * aligned to the previous window at a heterozygote in their overlap. The
+ * caller frees the result with est_phase_free. */
+est_phase *pbwt_phaser_init_phase(const fixed_phase_data *fpd, int nthreads, int64_t seed);
 
 #endif

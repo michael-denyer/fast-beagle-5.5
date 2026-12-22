@@ -212,9 +212,9 @@ static void trace_haps(const char *label, int **haps, int n_steps, int n_targ_ha
     free(s.s);
 }
 
-void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd) {
+void low_freq_phase_ibs_init(low_freq_phase_ibs *lf, const phase_data *pd, const est_phase *est) {
     lf->pd = pd;
-    phase_snapshot_init(&lf->snapshot, pd);
+    phase_snapshot_init(&lf->snapshot, pd->fpd, est);
     coded_steps cs;
     coded_steps_init(&cs, &lf->snapshot, pd);
     lf->n_steps = cs.n_steps;

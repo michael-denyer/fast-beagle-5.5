@@ -27,7 +27,7 @@ typedef struct {
  * even iterations), else forward, restarting for each batch of steps with a
  * buffer of buffer= cM. Beagle's output depends on nthreads through the batches. */
 typedef struct {
-    phase_data *pd;            /* borrowed */
+    const phase_data *pd;      /* borrowed */
     const phase_snapshot *snapshot;     /* borrowed */
     int n_steps;
     int n_targ_haps;
@@ -43,7 +43,7 @@ static inline const pbwt_ibs_pair *pbwt_sample_pairs(const pbwt_phase_ibs *pi, i
 
 /* new PbwtPhaseIbs(phaseData, codedSteps, useBwd). Writes trace seam T3d
  * (T3d-<it>-bwd or T3d-<it>-fwd). */
-void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, phase_data *pd, const coded_steps *cs, bool use_bwd);
+void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, const phase_data *pd, const coded_steps *cs, bool use_bwd);
 void pbwt_phase_ibs_free(pbwt_phase_ibs *pi);
 
 #endif

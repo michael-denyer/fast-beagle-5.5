@@ -22,6 +22,7 @@
 #include "main/run_stats.h"
 #include "main/window_writer.h"
 #include "phase/fixed_phase_data.h"
+#include "phase/pbwt_phaser.h"
 #include "phase/phase_data.h"
 #include "phase/phase_ls.h"
 #include "phase/stage2.h"
@@ -46,25 +47,25 @@ typedef struct {
 
 /* Main.phaseStage1Variants: burn-in and phasing iterations, leaving burn-in
  * early once at most 1% of unphased heterozygotes switch phase. */
-static void phase_stage1_variants(beagle_run *run, phase_data *pd) {
+static void phase_stage1_variants(beagle_run *run, phase_data *pd, est_phase *est) {
     const par *p = run->p;
     int n_its = p->burnin + p->iterations;
     double max_burnin_swap_rate = 0.01;
     while (pd->it < n_its) {
         swap_rate rate = {0, 0};
         int64_t t0 = run_stats_nanos();
-        phase_ls_run_stage1(pd, &rate);
+        phase_ls_run_stage1(pd, est, &rate);
         run_stats_stage1(&run->rs, pd, run_stats_nanos() - t0);
         phase_data_increment_it(pd);
         double swap = (double)rate.n_swaps / rate.n_unph_hets;
-        if (trace_on()) phase_data_trace_iteration(pd, swap);
+        if (trace_on()) phase_data_trace_iteration(pd, est, swap);
         if (pd->it < p->burnin && swap <= max_burnin_swap_rate) phase_data_advance_to_first_phasing_it(pd);
     }
 }
 
 static int stage1_allele(const void *ctx, int m, int hap) {
-    const phase_data *pd = ctx;
-    const sample_phase *sp = &pd->phase[hap >> 1];
+    const est_phase *est = ctx;
+    const sample_phase *sp = &est->samples[hap >> 1];
     return (hap & 1) == 0 ? sample_phase_allele1(sp, m) : sample_phase_allele2(sp, m);
 }
 
@@ -94,18 +95,22 @@ static void set_phased_overlap(phased_overlap *po, const window *w, phased_view 
     }
 }
 
-/* The caller owns both stages until writing and overlap copying finish.
+/* The caller owns the results until writing and overlap copying finish.
  * A supplied window still draws a seed in main and traces Java's initial
  * estimate, but ordinary output needs only the spliced input. */
 static phased_view phase_target(beagle_run *run, const fixed_phase_data *fpd, int64_t seed,
-        phase_data *pd, stage2_haps *s2) {
+        phase_data *pd, est_phase **est, stage2_haps *s2) {
     bool supplied = targ_is_phased(fpd->win);
-    if (!supplied || trace_on()) phase_data_init(pd, fpd, run->p, seed);
+    if (!supplied || trace_on()) {
+        *est = pbwt_phaser_init_phase(fpd, run->p->nthreads, seed);
+        phase_data_init(pd, fpd, run->p, seed);
+        if (trace_on()) phase_data_trace_init(pd, *est);
+    }
     if (supplied) return (phased_view){fpd_spliced_allele, fpd};
-    phase_stage1_variants(run, pd);
-    if (fpd->n_stage1 == fpd->n_markers) return (phased_view){stage1_allele, pd};
+    phase_stage1_variants(run, pd, *est);
+    if (fpd->n_stage1 == fpd->n_markers) return (phased_view){stage1_allele, *est};
     int64_t t0 = run_stats_nanos();
-    phase_ls_run_stage2(s2, pd);
+    phase_ls_run_stage2(s2, pd, *est);
     run_stats_stage2(&run->rs, run_stats_nanos() - t0);
     return (phased_view){stage2_haps_allele, s2};
 }
@@ -118,8 +123,9 @@ static void phase_window(beagle_run *run, const fixed_phase_data *fpd, int64_t s
     const par *p = run->p;
     const window *w = fpd->win;
     phase_data pd = {0};
+    est_phase *est = NULL;
     stage2_haps s2 = {0};
-    phased_view phased = phase_target(run, fpd, seed, &pd, &s2);
+    phased_view phased = phase_target(run, fpd, seed, &pd, &est, &s2);
     if (w->indices.n_markers != w->indices.n_targ_markers) {
         int64_t t0 = run_stats_nanos();
         imp_data id;
@@ -135,6 +141,7 @@ static void phase_window(beagle_run *run, const fixed_phase_data *fpd, int64_t s
     set_phased_overlap(next, w, phased);
     stage2_haps_free(&s2);
     phase_data_free(&pd);
+    est_phase_free(est);
 }
 
 int main(int argc, char **argv) {

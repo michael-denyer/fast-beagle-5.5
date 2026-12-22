@@ -11,7 +11,6 @@
 #ifndef PHASE_MARKER_CLUSTER_H
 #define PHASE_MARKER_CLUSTER_H
 
-#include "phase/phase_data.h"
 #include "phase/sample_phase.h"
 
 /* A sample's clusters as HMM positions: each cluster's end marker, its
@@ -26,8 +25,9 @@ typedef struct {
     float *p_recomb;
 } marker_cluster;
 
-/* new MarkerCluster(phaseData, sample) */
-void marker_cluster_init(marker_cluster *mc, const phase_data *pd, int sample);
+/* new MarkerCluster(phaseData, sample): keeps sp, the sample's phase.
+ * p_recomb is the model's, per stage-1 marker. */
+void marker_cluster_init(marker_cluster *mc, sample_phase *sp, const float *p_recomb);
 static inline int marker_cluster_start(const marker_cluster *mc, int c) {
     return c == 0 ? 0 : mc->ends[c - 1];
 }

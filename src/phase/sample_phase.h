@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2014-2021 Brian L. Browning
- * Ported to C from Beagle 5.5 (27Feb25) phase/SamplePhase.java; modified 2026.
+ * Ported to C from Beagle 5.5 (27Feb25) phase/SamplePhase.java and
+ * phase/EstPhase.java; modified 2026.
  *
  * This file is part of fast-beagle, a C port of Beagle. It is free software:
  * you can redistribute it and/or modify it under the terms of the GNU General
@@ -39,6 +40,14 @@ typedef struct {
     int clust_type_cnt[N_CLUST_TYPES];
 } sample_phase;
 
+/* EstPhase: every target sample's current phase. The samples are part of the
+ * struct, so the functions that change a sample reject one from a const
+ * est_phase. The arrays a sample points to stay writable. */
+typedef struct {
+    int n_samples;
+    sample_phase samples[];
+} est_phase;
+
 /* new SamplePhase(sample, markers, genPos, hap1, hap2, unphasedHets,
  * missingGTs): the lists of markers are increasing. */
 void sample_phase_init(sample_phase *sp, int sample, const fixed_phase_data *fpd, const int *hap1, const int *hap2,
@@ -59,5 +68,7 @@ void sample_phase_mask_trailing_unphased_hets(sample_phase *sp);
 void sample_phase_mark_unphased_het_as_phased(sample_phase *sp, int cluster);
 void sample_phase_mark_masked_het_as_phased(sample_phase *sp, int cluster);
 void sample_phase_free(sample_phase *sp);
+/* Does nothing for NULL. */
+void est_phase_free(est_phase *est);
 
 #endif

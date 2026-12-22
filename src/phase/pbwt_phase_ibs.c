@@ -191,7 +191,7 @@ static void batch_task(void *worker, int b) {
     pbwt_batch_free(&pb);
 }
 
-void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, phase_data *pd, const coded_steps *cs, bool use_bwd) {
+void pbwt_phase_ibs_init(pbwt_phase_ibs *pi, const phase_data *pd, const coded_steps *cs, bool use_bwd) {
     const fixed_phase_data *fpd = pd->fpd;
     pbwt_ibs_data data;
     pbwt_ibs_data_init(&data, pd, cs->n_steps);
