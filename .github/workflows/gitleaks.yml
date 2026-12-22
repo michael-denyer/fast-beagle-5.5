@@ -41,7 +41,8 @@ jobs:
       # Scans only the commits this event adds; falls back to full history when
       # the base commit is absent (first push of a branch, force push). git log
       # shows no diff for merge commits by default, so --diff-merges=first-parent
-      # is needed to scan secrets added while merging.
+      # is needed to scan secrets added while merging. It also rescans what the
+      # merge brings in from the other branch.
       - name: Scan new commits
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
