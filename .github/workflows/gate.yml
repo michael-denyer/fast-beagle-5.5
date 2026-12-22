@@ -124,22 +124,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: 0.11.32
-      - name: Install htslib (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          if [ ! -e /usr/include/htslib/hts.h ] || ! command -v tabix > /dev/null; then
-            sudo apt-get update && sudo apt-get install -y libhts-dev tabix
-          fi
-      - name: Install htslib (macOS)
-        if: runner.os == 'macOS'
-        run: brew list htslib > /dev/null 2>&1 || brew install htslib
+      - uses: $/.github/actions/gate-setup
       # The plink2 build tests/check-bgen.sh pins (see docs/testing.md).
       - name: Install plink2 (Linux)
         if: runner.os == 'Linux' && matrix.group == 'bgen' && needs.plan.outputs.tier == 'full'
@@ -153,10 +138,6 @@ jobs:
           curl -fSL -o plink2.zip https://s3.amazonaws.com/plink2-assets/alpha7/plink2_mac_arm64_20260919.zip
           echo "04be4b865ad4b79a61b61ba2eb7468b4dbf62674dc5f7c94484fe0e5471539e4  plink2.zip" | shasum -a 256 -c -
           unzip -o plink2.zip plink2 -d "$RUNNER_TEMP/plink2"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: data
-          key: fixtures-${{ hashFiles('tests/fetch-fixtures.sh') }}
       - name: Gate
         env:
           GATE_TIER: ${{ needs.plan.outputs.tier }}
@@ -199,22 +180,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: 0.11.32
-      - name: Install htslib
-        run: |
-          if [ ! -e /usr/include/htslib/hts.h ] || ! command -v tabix > /dev/null; then
-            sudo apt-get update && sudo apt-get install -y libhts-dev tabix
-          fi
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: data
-          key: fixtures-${{ hashFiles('tests/fetch-fixtures.sh') }}
+      - uses: $/.github/actions/gate-setup
       - run: tests/check-coverage.sh
       - name: Tail of every check log
         if: failure()
@@ -235,11 +201,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Install htslib
-        run: |
-          if [ ! -e /usr/include/htslib/hts.h ] || ! command -v tabix > /dev/null; then
-            sudo apt-get update && sudo apt-get install -y libhts-dev tabix
-          fi
+      - uses: $/.github/actions/gate-setup
+        with:
+          htslib-only: true
       # The files that tests/bench/fetch-chr20.sh derives, from this repo's
       # chr20-inputs-1 release: downloads from EBI to GitHub runners ran at
       # about 80 KB/s.
