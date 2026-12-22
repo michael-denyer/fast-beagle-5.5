@@ -177,7 +177,7 @@ OutputCleanup() {
 }
 
 VcfIt() {
-  # The code has VCF_IT_BATCH = 1024; Init chooses every line's kind and the
+  # The code has LINE_BATCH_SIZE = 1024; Init chooses every line's kind and the
   # failing read, so each run covers every input of N lines.
   for model in "0 1" "1 1" "3 1" "3 2" "4 2" "4 3" "5 2"; do
     read -r n batch <<< "$model"

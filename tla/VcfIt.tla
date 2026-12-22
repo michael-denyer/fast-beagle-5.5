@@ -1,10 +1,10 @@
 -------------------------------- MODULE VcfIt --------------------------------
 (***************************************************************************)
-(* The batch iterator of src/vcf/vcf_it.c: read_line, read_lines,          *)
+(* The batch iterator of src/vcf/vcf_it.c: read_line, line_batch_read,     *)
 (* fill_batch and vcf_it_next. The iterator holds the next unread line     *)
 (* (line, have_line), moves up to Batch lines into the batch, and reading  *)
-(* the line after each one can fail. read_lines runs under util_try, so a  *)
-(* failed read ends the batch and is kept in read_error. vcf_it_next       *)
+(* the line after each one can fail. line_batch_read reads in a util_try,  *)
+(* so a failed read ends the batch and is kept in read_error. vcf_it_next  *)
 (* returns the records of the batch in order. It raises a line's parse     *)
 (* error when that record is reached, and read_error when the batch's last *)
 (* record is reached, before the marker filter. read_error is raised in    *)
@@ -26,10 +26,10 @@ VARIABLES
     FailAt,    \* reading the line after this one fails; 0 for none
     pos,       \* the file line in it->line
     have,      \* it->have_line
-    batch,     \* it->lines[0..n), as file line numbers
+    batch,     \* it->batch.lines[0..n), as file line numbers
     next,      \* it->next
-    readErr,   \* it->read_error != NULL
-    pc,        \* "idle", "fill" (inside read_lines) or "take"
+    readErr,   \* it->batch.read_error != NULL
+    pc,        \* "idle", "fill" (inside line_batch_read) or "take"
     out        \* what vcf_it_next returned or raised, in order
 
 vars == <<Kind, FailAt, pos, have, batch, next, readErr, pc, out>>
@@ -98,7 +98,7 @@ Refill ==
               /\ UNCHANGED <<batch, next, readErr>>
     /\ UNCHANGED <<Kind, FailAt, pos, have>>
 
-(* One pass of the read_lines loop: line moves into the batch and read_line
+(* One pass of the line_batch_read loop: line moves into the batch and read_line
    reads the one after it, which fails after line FailAt. The failure
    longjmps out of read_line, leaving have_line as it was. *)
 ReadLine ==
@@ -109,7 +109,7 @@ ReadLine ==
          ELSE /\ pos' = pos + 1 /\ have' = (pos + 1 <= N) /\ UNCHANGED <<readErr, pc>>
     /\ UNCHANGED <<Kind, FailAt, next, out>>
 
-(* read_lines returns: the batch is full or the file ended. *)
+(* line_batch_read returns: the batch is full or the file ended. *)
 FillEnd ==
     /\ pc = "fill" /\ (Len(batch) = Batch \/ ~have)
     /\ pc' = "take"

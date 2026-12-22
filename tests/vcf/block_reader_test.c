@@ -22,9 +22,10 @@ static int consume_on_unlock(pthread_mutex_t *mutex) {
     /* No other threads run in this test. Model the consumer finishing the
      * published batch, then the reader reusing that slot for EOF, before
      * the parser resumes after unlocking. */
-    batch *b = reader->full[reader->full_head];
-    assert(b->n == 1 && b->recs[0]->marker.pos == 1000);
-    ref_gt_rec_release(b->recs[0]);
+    line_batch *b = reader->full[reader->full_head];
+    ref_gt_rec *rec = b->recs[0];
+    assert(b->n == 1 && rec->marker.pos == 1000);
+    ref_gt_rec_release(rec);
     reader->full_head = (reader->full_head + 1) % BLOCK_READER_SLOTS;
     --reader->n_full;
     read_lines(reader, b);  /* have_line is false: refill with EOF */
@@ -52,15 +53,17 @@ static void take(void *arg) {
 static void check_read_failure(const vcf_header *h, int complete, bool early_close) {
     kstring_t first = {0, 0, NULL};
     kputs(line, &first);
-    remaining = complete * BLOCK_READER_BATCH + 2;
+    remaining = complete * LINE_BATCH_SIZE + 2;
     block_reader *r = block_reader_open(NULL, first, h, 2);
-    for (int j = 0; j < complete * BLOCK_READER_BATCH; ++j) take(r);
+    for (int j = 0; j < complete * LINE_BATCH_SIZE; ++j) take(r);
     if (!early_close) {
         char *error = util_try(take, r);
         assert(error && strcmp(error, "injected reference read failure") == 0);
         free(error);
     }
     block_reader_close(r);
+    /* The failed read ends the file: the reader thread reads nothing after it. */
+    assert(remaining >= -1);
 }
 
 int main(void) {
@@ -74,7 +77,7 @@ int main(void) {
     reader->n_threads = 1;
     pthread_mutex_init(&reader->mutex, NULL);
     pthread_cond_init(&reader->changed, NULL);
-    batch *b = &reader->slots[0];
+    line_batch *b = &reader->slots[0];
     kputs(line, &b->lines[0]);
     index_chrom(line, strlen(line));
     b->n = 1;

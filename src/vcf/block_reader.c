@@ -15,23 +15,14 @@
 #include <string.h>
 
 #include "beagleutil/chrom_ids.h"
-#include "blbutil/parallel.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jutf8.h"
+#include "vcf/line_batch.h"
 
-/* Lines parsed together on the worker threads, and the batches in flight:
- * one being read, one being parsed, one being consumed and one buffered
- * between stages. */
-#define BLOCK_READER_BATCH 1024
+/* The batches in flight: one being read, one being parsed, one being consumed
+ * and one buffered between stages. A batch with n == 0 is terminal, either EOF
+ * or a failed read. */
 #define BLOCK_READER_SLOTS 4
-
-typedef struct {
-    kstring_t lines[BLOCK_READER_BATCH];
-    ref_gt_rec *recs[BLOCK_READER_BATCH];
-    char *errors[BLOCK_READER_BATCH];   /* each line's parse error, or NULL */
-    int n;              /* zero is terminal, either EOF or a failed read */
-    char *read_error;
-} batch;
 
 struct block_reader {
     line_reader *reader;
@@ -43,37 +34,23 @@ struct block_reader {
     pthread_t parser_thread;
     pthread_mutex_t mutex;
     pthread_cond_t changed;
-    batch slots[BLOCK_READER_SLOTS];
-    batch *free_slots[BLOCK_READER_SLOTS];
+    line_batch slots[BLOCK_READER_SLOTS];
+    line_batch *free_slots[BLOCK_READER_SLOTS];
     int n_free;
-    batch *read[BLOCK_READER_SLOTS];   /* batches of lines in file order, not yet parsed */
+    line_batch *read[BLOCK_READER_SLOTS];   /* batches of lines in file order, not yet parsed */
     int read_head, n_read;
-    batch *full[BLOCK_READER_SLOTS];   /* parsed batches in file order */
+    line_batch *full[BLOCK_READER_SLOTS];   /* parsed batches in file order */
     int full_head, n_full;
     bool stop;
-    batch *cur;           /* the batch being consumed */
+    line_batch *cur;      /* the batch being consumed */
     int cur_next;
 };
 
-typedef struct {
-    const vcf_header *header;
-    batch *b;
-    int j;
-} parse_ctx;
-
-static void parse_line(void *arg) {
-    const parse_ctx *c = arg;
+static void *parse_line(const kstring_t *line, const vcf_header *header) {
     ref_gt_rec *rec = util_malloc(sizeof *rec);
-    jutf8_sanitize(&c->b->lines[c->j]);
-    ref_gt_rec_parse(rec, c->b->lines[c->j].s, c->b->lines[c->j].l, c->header);
+    ref_gt_rec_parse(rec, line->s, line->l, header);
     rec->refs = 1;
-    c->b->recs[c->j] = rec;
-}
-
-static void parse_task(void *worker, int j) {
-    const parse_ctx *c = worker;
-    c->b->recs[j] = NULL;
-    c->b->errors[j] = util_try(parse_line, &(parse_ctx){c->header, c->b, j});
+    return rec;
 }
 
 /* Indexes the line's chromosome id, sanitised as the parser will see it. The
@@ -98,33 +75,12 @@ static void index_chrom(const char *line, size_t len) {
 
 /* BlockLineReader.fillBuffer: reads the next lines. Chromosome indices are
  * assigned here, in file order, so the parsers only look them up. */
-static void read_lines(block_reader *r, batch *b) {
-    int n = 0;
-    while (n < BLOCK_READER_BATCH && r->have_line) {
-        kstring_t t = b->lines[n];
-        b->lines[n++] = r->line;
-        r->line = t;
-        r->line.l = 0;
-        r->have_line = line_reader_next_raw(r->reader, &r->line);
-    }
-    for (int j = 0; j < n; ++j) index_chrom(b->lines[j].s, b->lines[j].l);
-    b->n = n;
-}
-
-typedef struct {
-    block_reader *reader;
-    batch *slot;
-} read_job;
-
-static void fill_batch(void *arg) {
-    const read_job *job = arg;
-    read_lines(job->reader, job->slot);
-}
-
-/* VcfIt.fillEmissionBuffer: parses a batch's lines in parallel. */
-static void parse_batch(block_reader *r, batch *b) {
-    parse_ctx ctx = {r->header, b, 0};
-    parallel_for(parallel_threads(r->n_threads, b->n), b->n, &ctx, 0, parse_task);
+static void read_lines(block_reader *r, line_batch *b) {
+    line_batch_read(b, r->reader, line_reader_next_raw, &r->line, &r->have_line);
+    /* A failed refill (including its lookahead) terminates this block
+     * before parsing. Only the consumer can report that failure. */
+    if (b->read_error != NULL) b->n = 0;
+    for (int j = 0; j < b->n; ++j) index_chrom(b->lines[j].s, b->lines[j].l);
 }
 
 /* The reader thread reads lines into free batches and the parser thread
@@ -140,12 +96,9 @@ static void *read_batches(void *arg) {
             pthread_mutex_unlock(&r->mutex);
             return NULL;
         }
-        batch *b = r->free_slots[--r->n_free];
+        line_batch *b = r->free_slots[--r->n_free];
         pthread_mutex_unlock(&r->mutex);
-        /* A failed refill (including its lookahead) terminates this block
-         * before parsing. Only the consumer can report that failure. */
-        b->n = 0;
-        b->read_error = util_try(fill_batch, &(read_job){r, b});
+        read_lines(r, b);
         bool at_end = b->n == 0;
         pthread_mutex_lock(&r->mutex);
         r->read[(r->read_head + r->n_read++) % BLOCK_READER_SLOTS] = b;
@@ -164,11 +117,11 @@ static void *parse_batches(void *arg) {
             pthread_mutex_unlock(&r->mutex);
             return NULL;
         }
-        batch *b = r->read[r->read_head];
+        line_batch *b = r->read[r->read_head];
         r->read_head = (r->read_head + 1) % BLOCK_READER_SLOTS;
         --r->n_read;
         pthread_mutex_unlock(&r->mutex);
-        parse_batch(r, b);
+        line_batch_parse(b, r->n_threads, parse_line, r->header);
         /* The consumer may recycle b as soon as it is published. */
         bool at_end = b->n == 0;
         pthread_mutex_lock(&r->mutex);
@@ -231,16 +184,10 @@ void block_reader_close(block_reader *r) {
         for (int j = r->cur_next; j < r->cur->n; ++j) ref_gt_rec_release(r->cur->recs[j]);
     }
     for (int k = 0; k < r->n_full; ++k) {
-        batch *b = r->full[(r->full_head + k) % BLOCK_READER_SLOTS];
+        line_batch *b = r->full[(r->full_head + k) % BLOCK_READER_SLOTS];
         for (int j = 0; j < b->n; ++j) ref_gt_rec_release(b->recs[j]);
     }
-    for (int k = 0; k < BLOCK_READER_SLOTS; ++k) {
-        free(r->slots[k].read_error);
-        for (int j = 0; j < BLOCK_READER_BATCH; ++j) {
-            free(r->slots[k].lines[j].s);
-            free(r->slots[k].errors[j]);
-        }
-    }
+    for (int k = 0; k < BLOCK_READER_SLOTS; ++k) line_batch_free(&r->slots[k]);
     pthread_mutex_destroy(&r->mutex);
     pthread_cond_destroy(&r->changed);
     free(r->line.s);
