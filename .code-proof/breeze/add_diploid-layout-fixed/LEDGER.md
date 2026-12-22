@@ -1,6 +1,6 @@
 # add_diploid layout after the ALT `.` fix, n ≥ 1: ledger
 
-Source: `src/main/window_writer.c` on branch `prove-vcf-writer`, working tree on `3b89226` with the fix, sha256 `68245688b9d0a5f1e995f4149529cf87347b3e5a511ad8ff3321333d3247e454` (copy in this folder).
+Source: `src/main/window_writer.c` on branch `prove-vcf-writer`, working tree on `3b89226` with the fix, sha256 `68245688b9d0a5f1e995f4149529cf87347b3e5a511ad8ff3321333d3247e454` (the same bytes as `src/main/window_writer.c` at commit `726ec2f56a907a60304c9cda7b928968b77e18fb`).
 
 ## Approximations
 

@@ -1,6 +1,6 @@
 # Input
 
-- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. An unchanged copy is in this folder.
+- Source: `src/main/window_writer.c` of fast-beagle 5.5, commit `3b892268ebccbf2e8f2a060cdde15383c0a79119` (`origin/main`, 2026-12-16), sha256 `d0ceea0e53904e4e5052776be56d028f32e98f203d8b19931784ab2c3dd4f12b`. `git show 3b892268ebccbf2e8f2a060cdde15383c0a79119:src/main/window_writer.c` prints it.
 - Entry: `add_diploid` (static), reached through the public `window_writer_rec_probs` for a diploid sample of a dosage record (`OUT_GENOTYPED` or `OUT_IMPUTED`). Callees: `scale`, `max_index`, `ds`, `put_sep`, `fold_probs` (trace only), `bgen_rec_set_*` (BGEN output only), and the strings `ww->hom_ref[n]` built once by `hom_ref_fields` in `window_writer_open`.
 - Question: for markers with at least one ALT allele (n ≥ 2), does one diploid sample's text in the VCF sample column line up with the record's FORMAT column? The run `add_diploid-layout` refutes the same question at n = 1.
 
