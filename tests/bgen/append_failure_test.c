@@ -1,6 +1,6 @@
 /* A failed allocation while a BGEN record is built ends the run. It used to
  * leave bytes out of the record, from a run that then exited 0. */
-#include "../failing_realloc.h"
+#include "../failing_allocations.h"
 
 #include "bgen/bgen_phased.c"
 #include "bgen/bgen_plink2.c"

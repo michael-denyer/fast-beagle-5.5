@@ -6,7 +6,7 @@
 #
 # Usage: [GATE_TIER=c] [GATE_GROUP=<group>] [GATE_FUZZ=random] [GATE_LIST=1]
 #   [GATE_LIST_GROUPS=1] tests/gate-steps.sh <root>
-# Needs Java 21, htslib and uv; the full tier also needs PLINK2 naming the
+# Needs Java 21, htslib, jq and uv; the full tier also needs PLINK2 naming the
 # pinned plink2 binary (see tests/check-bgen.sh). GATE_TIER=c runs only the checks that compare the C
 # binary against recorded results; Java then only builds the bref3 fixtures.
 # It skips every check that runs Java or the jar alongside it, the

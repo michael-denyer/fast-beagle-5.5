@@ -14,6 +14,7 @@
 
 #include <htslib/kstring.h>
 
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jnum.h"
 #include "jcompat/jutf8.h"
@@ -35,7 +36,7 @@ static _Noreturn void field_count_error(const gt_fields *f) {
 static char *marker_string(const marker *m) {
     kstring_t s = {0, 0, NULL};
     span id = marker_id(m), al = marker_alleles(m);
-    ksprintf(&s, "%s\t%d\t%.*s\t%.*s", marker_chrom(m), m->pos, id.n, id.s, al.n, al.s);
+    util_ksprintf(&s, "%s\t%d\t%.*s\t%.*s", marker_chrom(m), m->pos, id.n, id.s, al.n, al.s);
     return s.s;
 }
 

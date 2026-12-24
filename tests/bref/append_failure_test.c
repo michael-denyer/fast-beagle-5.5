@@ -1,6 +1,6 @@
 /* A failed allocation while a bref3 record's marker is rebuilt as VCF text
  * ends the run. It used to drop part of that text from the marker. */
-#include "../failing_realloc.h"
+#include "../failing_allocations.h"
 
 #include "bref/bref3_it.c"
 #include "bref3_writer.h"
@@ -8,7 +8,8 @@
 static char path[] = "/tmp/fast-beagle-bref3-append-XXXXXX";
 
 /* One block of one sample and two markers: an SNV with two IDs, one of them
- * not ASCII, and an indel with an END. */
+ * with characters of 2 to 4 bytes and a lone surrogate, and an indel with an
+ * END. */
 static void write_file(FILE *f) {
     write_be32(f, 2055763188);  /* MAGIC_NUMBER_V3 */
     write_utf(f, "test");
@@ -21,7 +22,7 @@ static void write_file(FILE *f) {
     write_be32(f, 1000);
     fputc(2, f);                /* 2 IDs */
     write_utf(f, "rs1");
-    write_utf(f, "\xc3\xa9\xe2\x82\xac");
+    write_utf(f, "\xc3\xa9\xe2\x82\xac\xed\xa0\xbd\xed\xb8\x80\xed\xa0\x80");
     fputc(1, f);                /* allele_code: A, C */
     fputc(1, f);                /* ALLELE_CODED */
     write_be32(f, -1);

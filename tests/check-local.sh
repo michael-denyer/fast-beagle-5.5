@@ -5,7 +5,7 @@
 # then in the C tier that CI runs on pull requests, without plink2.
 #
 # Usage: tests/check-local.sh
-# Needs Java 21, htslib, bgzip and prek on the host, and a running docker (colima)
+# Needs Java 21, htslib, bgzip, jq and prek on the host, and a running docker (colima)
 # that can run linux/amd64 images and mount this checkout. The bgen check needs
 # plink2 v2.0.0-a.7.8 (see docs/testing.md): PLINK2_ARM64 and PLINK2_LINUX override the
 # default paths of the macOS arm64 and Linux x86_64 binaries. It also needs uv on
