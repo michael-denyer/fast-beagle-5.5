@@ -1,8 +1,10 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
+# WERROR= keeps warnings from failing the build. bioconda's own build.sh passes it.
+WERROR ?= -Werror
 UNAME_S := $(shell uname -s)
 # Part of correctness, not tuning: see the plan's Architecture section.
-override CFLAGS += -std=c11 -Wall -Wextra -Werror -Wformat -Wformat-security -Wvla -fstack-protector-strong -ffp-contract=off -fno-fast-math -fwrapv -Isrc -Ithird_party/libdeflate
+override CFLAGS += -std=c11 -Wall -Wextra $(WERROR) -Wformat -Wformat-security -Wvla -fstack-protector-strong -ffp-contract=off -fno-fast-math -fwrapv -Isrc -Ithird_party/libdeflate
 ifeq ($(UNAME_S),Linux)
 LAST_OPT := $(lastword $(filter -O -O%,$(CFLAGS)))
 ifneq ($(filter -O -O1 -O2 -O3 -Os -Oz -Og -Ofast,$(LAST_OPT)),)
