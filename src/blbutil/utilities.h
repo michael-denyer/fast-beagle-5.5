@@ -27,8 +27,8 @@ _Noreturn void util_exit(const char *fmt, ...) __attribute__((format(printf, 1, 
 /* fast-beagle only: util_exit also writes its message to log, or stops when log
  * is NULL. Beagle's log never records why a run failed. */
 void util_exit_log(FILE *log);
-/* fast-beagle only: whether some thread has passed util_exit's report check
- * and will end the process. */
+/* fast-beagle only: whether some thread will end the process, having passed
+ * util_exit's report check or called util_exit_silence. */
 bool util_exiting(void);
 /* fast-beagle only: makes later util_exit calls block without reporting, for a
  * caller that ends the process itself. */
