@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "beagleutil/chrom_ids.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jnum.h"
 #include "jcompat/jutf8.h"
@@ -171,7 +172,7 @@ void marker_parse(marker *m, const char *rec, size_t len) {
     const char *id = tabs[1] + 1;
     size_t id_len = (size_t)(tabs[2] - id);
     if (!(id_len == 1 && id[0] == '.')) {
-        kputsn(id, id_len, &sb);
+        util_kputsn(id, id_len, &sb);
         info |= ID_STORED;
     }
 
@@ -190,8 +191,8 @@ void marker_parse(marker *m, const char *rec, size_t len) {
         if (n_alleles > STORED_N_ALLELES_MASK) {
             util_exit("java.lang.IndexOutOfBoundsException: %d alleles: %.*s", n_alleles, truncate80(len), rec);
         }
-        if (sb.l > 0) kputc('\t', &sb);
-        kputsn(alleles, alleles_len, &sb);
+        if (sb.l > 0) util_kputc('\t', &sb);
+        util_kputsn(alleles, alleles_len, &sb);
         info |= (uint16_t)n_alleles;
         info |= ALLELES_STORED;
     }
@@ -206,8 +207,8 @@ void marker_parse(marker *m, const char *rec, size_t len) {
             const char *semi = index_of(f, inf_end, ';');
             const char *f_end = semi == NULL ? inf_end : semi;
             if (f_end - f >= 4 && memcmp(f, "END=", 4) == 0) {
-                if (sb.l > 0) kputc('\t', &sb);
-                kputsn(f, (size_t)(f_end - f), &sb);
+                if (sb.l > 0) util_kputc('\t', &sb);
+                util_kputsn(f, (size_t)(f_end - f), &sb);
                 info |= END_STORED;
                 break;
             }

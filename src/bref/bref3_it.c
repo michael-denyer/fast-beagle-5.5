@@ -19,6 +19,7 @@
 #include <htslib/kstring.h>
 
 #include "beagleutil/chrom_ids.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/trace.h"
 #include "blbutil/utilities.h"
 #include "vcf/filter_util.h"
@@ -68,19 +69,19 @@ static int read_unsigned_byte(bref3_it *it) {
 
 static void put_code_point(kstring_t *s, unsigned c) {
     if (c < 0x80) {
-        kputc((int)c, s);
+        util_kputc((int)c, s);
     } else if (c < 0x800) {
-        kputc((int)(0xc0 | c >> 6), s);
-        kputc((int)(0x80 | (c & 0x3f)), s);
+        util_kputc((int)(0xc0 | c >> 6), s);
+        util_kputc((int)(0x80 | (c & 0x3f)), s);
     } else if (c < 0x10000) {
-        kputc((int)(0xe0 | c >> 12), s);
-        kputc((int)(0x80 | (c >> 6 & 0x3f)), s);
-        kputc((int)(0x80 | (c & 0x3f)), s);
+        util_kputc((int)(0xe0 | c >> 12), s);
+        util_kputc((int)(0x80 | (c >> 6 & 0x3f)), s);
+        util_kputc((int)(0x80 | (c & 0x3f)), s);
     } else {
-        kputc((int)(0xf0 | c >> 18), s);
-        kputc((int)(0x80 | (c >> 12 & 0x3f)), s);
-        kputc((int)(0x80 | (c >> 6 & 0x3f)), s);
-        kputc((int)(0x80 | (c & 0x3f)), s);
+        util_kputc((int)(0xf0 | c >> 18), s);
+        util_kputc((int)(0x80 | (c >> 12 & 0x3f)), s);
+        util_kputc((int)(0x80 | (c >> 6 & 0x3f)), s);
+        util_kputc((int)(0x80 | (c & 0x3f)), s);
     }
 }
 
@@ -116,12 +117,12 @@ static void read_utf(bref3_it *it, kstring_t *out) {
             put_code_point(out, 0x10000 + ((u - 0xd800) << 10) + (units[j + 1] - 0xdc00));
             ++j;
         } else if (u >= 0xd800 && u <= 0xdfff) {
-            kputc('?', out);
+            util_kputc('?', out);
         } else {
             put_code_point(out, u);
         }
     }
-    if (out->s == NULL) kputs("", out);
+    if (out->s == NULL) util_kputs("", out);
     free(units);
     free(b);
 }
@@ -188,13 +189,13 @@ static void buf_add(bref3_it *it, ref_gt_rec *rec) {
 static void read_ids(bref3_it *it, kstring_t *out) {
     int n = read_unsigned_byte(it);
     if (n == 0) {
-        kputc('.', out);
+        util_kputc('.', out);
         return;
     }
     for (int j = 0; j < n; ++j) {
-        if (j > 0) kputc(';', out);
+        if (j > 0) util_kputc(';', out);
         read_utf(it, &it->str);
-        kputsn(it->str.s, it->str.l, out);
+        util_kputsn(it->str.s, it->str.l, out);
     }
 }
 
@@ -205,9 +206,9 @@ static void read_marker(bref3_it *it, marker *m, const char *chrom) {
     kstring_t *s = &it->prefix;
     s->l = 0;
     int32_t pos = read_int(it);
-    ksprintf(s, "%s\t%d\t", chrom, pos);
+    util_ksprintf(s, "%s\t%d\t", chrom, pos);
     read_ids(it, s);
-    kputc('\t', s);
+    util_kputc('\t', s);
     int allele_code = (int8_t)read_unsigned_byte(it);
     int32_t end = -1;
     int n_alleles;
@@ -216,8 +217,8 @@ static void read_marker(bref3_it *it, marker *m, const char *chrom) {
         if (n_alleles <= 0) util_exit("java.lang.NullPointerException: a marker in %s has no alleles", it->path);
         for (int j = 0; j < n_alleles; ++j) {
             read_utf(it, &it->str);
-            if (j > 0) kputc(j == 1 ? '\t' : ',', s);
-            kputsn(it->str.s, it->str.l, s);
+            if (j > 0) util_kputc(j == 1 ? '\t' : ',', s);
+            util_kputsn(it->str.s, it->str.l, s);
         }
         end = read_int(it);
     } else {
@@ -233,17 +234,17 @@ static void read_marker(bref3_it *it, marker *m, const char *chrom) {
             int k = perm / fact;
             perm %= fact;
             if (n_avail > 1) fact /= n_avail - 1;
-            if (j > 0) kputc(j == 1 ? '\t' : ',', s);
-            kputc(avail[k], s);
+            if (j > 0) util_kputc(j == 1 ? '\t' : ',', s);
+            util_kputc(avail[k], s);
             memmove(avail + k, avail + k + 1, (size_t)(n_avail - k - 1));
             --n_avail;
         }
     }
-    if (n_alleles == 1) kputs("\t.", s);
-    kputs("\t.\t.\t", s);
-    if (end >= 0) ksprintf(s, "END=%d", end);
-    else kputc('.', s);
-    kputs("\tGT", s);
+    if (n_alleles == 1) util_kputs("\t.", s);
+    util_kputs("\t.\t.\t", s);
+    if (end >= 0) util_ksprintf(s, "END=%d", end);
+    else util_kputc('.', s);
+    util_kputs("\tGT", s);
     marker_parse(m, s->s, s->l);
 }
 

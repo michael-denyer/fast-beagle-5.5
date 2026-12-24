@@ -17,7 +17,7 @@
 (* Batches are numbered 1 .. NBatches; Sentinel = NBatches + 1 is the      *)
 (* terminal batch with n = 0, carrying either EOF or a read failure.       *)
 (* A failed refill cannot be reported until that batch reaches the caller. *)
-(* Source read at f87f6af.                                                 *)
+(* Source read at f7776e8.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 

@@ -21,7 +21,7 @@
 (* backward pass stores them under and the forward pass reads them from.   *)
 (* Each step is one bwd_step with bwd_end_step, one fwd_step with          *)
 (* fwd_end_step, or a sample's begin or end.                               *)
-(* Source read at f87f6af.                                                 *)
+(* Source read at f7776e8.                                                 *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 

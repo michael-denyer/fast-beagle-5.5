@@ -26,7 +26,8 @@ export CFLAGS="-O2 -g --coverage -fprofile-update=atomic -Wno-pass-failed"
 export NTHREADS=1
 fail=0
 for group in core bgen; do
-  GATE_TIER=c GATE_GROUP=$group tests/gate-steps.sh . || fail=1
+  # Print the logs now, as the trap removes them.
+  GATE_TIER=c GATE_GROUP=$group tests/gate-steps.sh . || { fail=1; tail -n 40 build/check-c-*.log; }
 done
 gcov=()
 if [ "$(uname -s)" = Darwin ]; then gcov=(--gcov-executable "xcrun llvm-cov gcov"); fi

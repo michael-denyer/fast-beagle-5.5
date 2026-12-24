@@ -2,8 +2,8 @@ name: gate
 
 # tests/gate-steps.sh: every check of the pre-merge gate (tests/check-local.sh
 # runs the same list). Lint runs in lint.yml. The gate job is the single
-# required check: it passes only when every check job passed, or when the plan
-# ran no checks.
+# required check: it passes only when every check job and the coverage job
+# passed, or when the plan ran no checks.
 
 on:
   push:
@@ -57,7 +57,7 @@ jobs:
           run=true tier=c fuzz=fixed mutations=false
           case $EVENT in
             pull_request)
-              files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
+              files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" | jq -r -f tests/changed-paths.jq)
               tier=$(if [ -n "$files" ]; then printf '%s\n' "$files"; fi | tests/gate-tier.sh)
               if [ "$tier" = none ]; then run=false; fi
               while IFS= read -r f; do
@@ -189,9 +189,6 @@ jobs:
           persist-credentials: false
       - uses: $/.github/actions/gate-setup
       - run: tests/check-coverage.sh
-      - name: Tail of every check log
-        if: failure()
-        run: tail -n 40 build/check-c-*.log
 
   # The 1000 Genomes chr20 imputation, a whole chromosome against the gate's
   # 100 kb cases, on the nightly and manual runs only (tests/check-chr20.sh).

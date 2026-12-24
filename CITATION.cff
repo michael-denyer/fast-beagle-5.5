@@ -12,8 +12,8 @@ abstract: >-
 authors:
   - family-names: Denyer
     given-names: Michael
-version: 5.5.12
-date-released: 2026-12-17
+version: 5.5.13
+date-released: 2026-12-24
 license: GPL-3.0-or-later
 repository-code: "https://github.com/michael-denyer/fast-beagle-5.5"
 keywords:

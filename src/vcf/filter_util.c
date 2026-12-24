@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "blbutil/kstring_util.h"
 #include "blbutil/line_reader.h"
 #include "blbutil/utilities.h"
 
@@ -56,7 +57,7 @@ bool filter_accept_marker(const str_set *exclude, const marker *m) {
         }
     }
     kstring_t pos_id = {0, 0, NULL};
-    ksprintf(&pos_id, "%s:%d", marker_chrom(m), m->pos);
+    util_ksprintf(&pos_id, "%s:%d", marker_chrom(m), m->pos);
     bool accept = str_set_find(exclude, pos_id.s, pos_id.l) < 0;
     free(pos_id.s);
     return accept;

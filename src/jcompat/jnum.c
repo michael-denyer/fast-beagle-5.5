@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "blbutil/utilities.h"
 #include "jutf8.h"
 
 int32_t jnum_d2i(double x) {
@@ -144,7 +145,7 @@ static int java_number_text(const char *s, size_t len, char **text) {
     if (q != e) return 0;
     size_t n = (size_t)(number_end - (s + start));
     *text = malloc(n + 1);
-    if (*text == NULL) return 0;
+    if (*text == NULL) util_oom();
     memcpy(*text, s + start, n);
     (*text)[n] = '\0';
     return 1;

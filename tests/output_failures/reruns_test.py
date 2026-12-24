@@ -292,6 +292,34 @@ class RerunsAndInterrupts(unittest.TestCase):
                             # The run empties the file unless ftruncate fails, and removes only an emptied one.
                             self.assertEqual(found, (True, "old\n") if end == "error" else (False, ""))
 
+    def test_output_replaced_during_rerun_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix, vcf = root / "result", root / "result.vcf.gz"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            fifo = root / "target.vcf"
+            os.mkfifo(fifo)
+            proc = subprocess.Popen(
+                [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                with self.await_staged_vcf(proc, fifo):
+                    other = root / "other"
+                    other.write_text("from another program")
+                    other.replace(vcf)
+                self.assertEqual(proc.wait(timeout=60), 1)
+                self.assertEqual(proc.stderr.read(), f"Output changed during run: {vcf}\n")
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stderr.close()
+            self.assertEqual(vcf.read_text(), "from another program")
+            self.assertFalse(list(root.glob("result.tmp.*")))
+
     def test_interrupted_rerun_removes_staged_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -358,8 +386,15 @@ class RerunsAndInterrupts(unittest.TestCase):
             partial = [root / "result.bgen", root / "result.info"]
             return all(p.exists() and p.stat().st_size > 0 for p in partial)
 
-        for mode in ("phased", "plink2"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+        for mode, sig in (
+            ("phased", signal.SIGTERM),
+            ("plink2", signal.SIGTERM),
+            ("phased", signal.SIGINT),
+            ("phased", signal.SIGHUP),
+        ):
+            # A background shell job ignores SIGINT, and nohup SIGHUP. A run that inherits that ignores it too.
+            self.addCleanup(signal.signal, sig, signal.signal(sig, signal.SIG_DFL))
+            with self.subTest(mode=mode, sig=sig), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 fifo = root / "target.vcf"
                 os.mkfifo(fifo)
@@ -377,8 +412,8 @@ class RerunsAndInterrupts(unittest.TestCase):
                         "exited before writing the BGEN files",
                         "the BGEN files never filled",
                     ):
-                        proc.send_signal(signal.SIGTERM)
-                        self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+                        proc.send_signal(sig)
+                        self.assertEqual(proc.wait(timeout=20), -sig)
                         self.assertEqual(proc.stderr.read(), "")
                 finally:
                     proc.kill()

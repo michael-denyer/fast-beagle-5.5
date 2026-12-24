@@ -6,7 +6,7 @@
 # other path, including every test script and table, so a new full-tier check
 # needs no entry here.
 #
-# Usage: git diff --name-only origin/main | tests/gate-tier.sh
+# Usage: git diff --no-renames --name-only origin/main | tests/gate-tier.sh
 set -uo pipefail
 tier=none n=0
 while IFS= read -r path; do

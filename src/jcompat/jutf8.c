@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "blbutil/kstring_util.h"
+
 static bool not_cont(unsigned b) {
     return (b & 0xc0) != 0x80;
 }
@@ -35,38 +37,38 @@ void jutf8_sanitize(kstring_t *s) {
     if (i == n) return;
 
     kstring_t out = {0, 0, NULL};
-    kputsn(s->s, i, &out);
+    util_kputsn(s->s, i, &out);
     static const char REPL[] = "\xef\xbf\xbd";
     while (i < n) {
         unsigned b1 = b[i];
         if (b1 < 0x80) {
-            kputc((int)b1, &out);
+            util_kputc((int)b1, &out);
             ++i;
         } else if (b1 >= 0xc2 && b1 <= 0xdf) {
             if (i + 1 >= n) {
-                kputs(REPL, &out);
+                util_kputs(REPL, &out);
                 break;
             }
             if (not_cont(b[i + 1])) {
-                kputs(REPL, &out);
+                util_kputs(REPL, &out);
                 i += 1;
             } else {
-                kputsn(s->s + i, 2, &out);
+                util_kputsn(s->s + i, 2, &out);
                 i += 2;
             }
         } else if (b1 >= 0xe0 && b1 <= 0xef) {
             if (i + 2 < n) {
                 unsigned b2 = b[i + 1], b3 = b[i + 2];
                 if ((b1 == 0xe0 && (b2 & 0xe0) == 0x80) || not_cont(b2) || not_cont(b3)) {
-                    kputs(REPL, &out);
+                    util_kputs(REPL, &out);
                     i += bad3_len(b1, b2);
                 } else {
-                    if (b1 == 0xed && b2 >= 0xa0) kputs(REPL, &out);  /* a surrogate */
-                    else kputsn(s->s + i, 3, &out);
+                    if (b1 == 0xed && b2 >= 0xa0) util_kputs(REPL, &out);  /* a surrogate */
+                    else util_kputsn(s->s + i, 3, &out);
                     i += 3;
                 }
             } else {
-                kputs(REPL, &out);
+                util_kputs(REPL, &out);
                 if (i + 1 < n && bad3_len(b1, b[i + 1]) == 1) {
                     i += 1;
                 } else {
@@ -78,14 +80,14 @@ void jutf8_sanitize(kstring_t *s) {
                 unsigned b2 = b[i + 1], b3 = b[i + 2], b4 = b[i + 3];
                 unsigned uc = ((b1 & 0x07) << 18) | ((b2 & 0x3f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f);
                 if (not_cont(b2) || not_cont(b3) || not_cont(b4) || uc < 0x10000 || uc > 0x10ffff) {
-                    kputs(REPL, &out);
+                    util_kputs(REPL, &out);
                     i += bad4_len(b1, b2, b3);
                 } else {
-                    kputsn(s->s + i, 4, &out);
+                    util_kputsn(s->s + i, 4, &out);
                     i += 4;
                 }
             } else {
-                kputs(REPL, &out);
+                util_kputs(REPL, &out);
                 if (b1 > 0xf4 || (i + 1 < n && bad4_2(b1, b[i + 1]))) {
                     i += 1;
                 } else if (i + 2 < n && not_cont(b[i + 2])) {
@@ -95,7 +97,7 @@ void jutf8_sanitize(kstring_t *s) {
                 }
             }
         } else {
-            kputs(REPL, &out);
+            util_kputs(REPL, &out);
             i += 1;
         }
     }

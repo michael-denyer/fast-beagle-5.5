@@ -2,7 +2,8 @@
 # Checks tests/gate-tier.sh on changed-path lists with known tiers, including a
 # documentation-only list, which must run no tier, a new test script, which
 # must run the full tier without an entry of its own, and an empty list, which
-# must fail rather than pick a tier.
+# must fail rather than pick a tier. Also checks that tests/changed-paths.jq
+# lists a renamed file's old path. Needs jq.
 #
 # Usage: tests/check-gate-tier.sh
 set -uo pipefail
@@ -36,6 +37,11 @@ expect full java/trace.patch
 expect full tla/ParallelOrdered.tla
 expect full .github/workflows/gate.yml
 expect full docs/testing.md tests/gate-steps.sh
+
+# A script moved into docs/ still needs the checks it was part of.
+expect full "$(jq -r -f "$ROOT/tests/changed-paths.jq" \
+  <<< '[{"filename": "docs/check-x.md", "previous_filename": "tests/check-x.sh"}]')"
+expect none "$(jq -r -f "$ROOT/tests/changed-paths.jq" <<< '[{"filename": "README.md"}]')"
 
 if "$ROOT/tests/gate-tier.sh" < /dev/null > /dev/null 2>&1; then
   echo "FAIL an empty path list picked a tier"; fail=1

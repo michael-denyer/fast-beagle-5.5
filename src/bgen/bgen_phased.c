@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 
 enum { BGEN_QUANTISE_STACK = 256 };
@@ -61,11 +62,11 @@ static void phased_block(const bgen_writer *bw, bgen_scratch *sc, const bgen_rec
     }
     put_u32(b, (uint32_t)s->n);
     put_u16(b, (uint32_t)rec->n_alleles);
-    kputc_((char)min_ploidy, b);
-    kputc_((char)max_ploidy, b);
-    for (int j = 0; j < s->n; ++j) kputc_(s->is_diploid[j] ? 2 : 1, b);
-    kputc_(1, b);
-    kputc_((char)bw->bits, b);
+    util_kputc_((char)min_ploidy, b);
+    util_kputc_((char)max_ploidy, b);
+    for (int j = 0; j < s->n; ++j) util_kputc_(s->is_diploid[j] ? 2 : 1, b);
+    util_kputc_(1, b);
+    util_kputc_((char)bw->bits, b);
     size_t per_hap = (size_t)(rec->n_alleles - 1);
     uint32_t *probs = probs_buf(sc, 2 * (size_t)s->n * per_hap);
     size_t n_probs = 0;
@@ -93,7 +94,7 @@ void phased_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bgen_rec 
         const char *stop = a;
         while (stop < end && *stop != '\t' && *stop != ',') ++stop;
         put_u32(r, (uint32_t)(stop - a));
-        kputsn(a, (size_t)(stop - a), r);
+        util_kputsn(a, (size_t)(stop - a), r);
         a = stop + 1;
     }
     finish_rec(sc, zlen, info, rec);

@@ -19,6 +19,7 @@
 #include <htslib/hts.h>
 #include <htslib/kstring.h>
 
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 
 /* Also the preflight order, which determines the first collision reported. */
@@ -437,8 +438,8 @@ fail:
 /* The util_exit message for a file that did not open. conflict is the path it aliases, or NULL. */
 static char *open_error(const char *kind, const char *path, const char *conflict) {
     kstring_t error = {0, 0, NULL};
-    if (conflict) ksprintf(&error, PROGRAM ": %s file %s aliases %s", kind, path, conflict);
-    else ksprintf(&error, "Error opening %s", path);
+    if (conflict) util_ksprintf(&error, PROGRAM ": %s file %s aliases %s", kind, path, conflict);
+    else util_ksprintf(&error, "Error opening %s", path);
     return error.s;
 }
 

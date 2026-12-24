@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "bgen/plink2_num.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 
 /* Dosages in 1/16384 ALT alleles (plink2_common.h). */
@@ -170,11 +171,11 @@ static void probability_block(const bgen_writer *bw, bgen_scratch *sc, const pli
     phased = phased || dphase_on;
     put_u32(b, (uint32_t)n);
     put_u16(b, 2);
-    kputc_(2, b);
-    kputc_(2, b);
-    for (int j = 0; j < n; ++j) kputc_((char)(2 | (geno[j].g == 3 && !geno[j].has_dosage ? 0x80 : 0)), b);
-    kputc_(phased ? 1 : 0, b);
-    kputc_((char)bw->bits, b);
+    util_kputc_(2, b);
+    util_kputc_(2, b);
+    for (int j = 0; j < n; ++j) util_kputc_((char)(2 | (geno[j].g == 3 && !geno[j].has_dosage ? 0x80 : 0)), b);
+    util_kputc_(phased ? 1 : 0, b);
+    util_kputc_((char)bw->bits, b);
     uint32_t *probs = probs_buf(sc, 2 * (size_t)n);
     for (int j = 0; j < n; ++j) {
         prob_pair p = sample_probs(&geno[j], phased, dphase_on, max);
@@ -195,7 +196,7 @@ void plink2_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bgen_rec 
          * must parse */
         span v = bgen_info_value(info, "DR2");
         sc->info.l = 0;
-        kputsn(v.s, (size_t)v.n, &sc->info);
+        util_kputsn(v.s, (size_t)v.n, &sc->info);
         double x;
         if (plink2_scanadv_double(sc->info.s, &x) != sc->info.s + v.n || !(x >= bw->min_dr2)) return;
     }
@@ -217,9 +218,9 @@ void plink2_encode(const bgen_writer *bw, bgen_scratch *sc, span info, bgen_rec 
     snprintf(chrom, sizeof chrom, "%d", autosome_code(bw, marker_chrom(mk)));
     put_variant_id(r, mk, chrom, 2);
     put_u32(r, (uint32_t)(alleles.n - ref_len - 1));  /* ALT first */
-    kputsn(tab + 1, (size_t)(alleles.n - ref_len - 1), r);
+    util_kputsn(tab + 1, (size_t)(alleles.n - ref_len - 1), r);
     put_u32(r, (uint32_t)ref_len);
-    kputsn(alleles.s, (size_t)ref_len, r);
+    util_kputsn(alleles.s, (size_t)ref_len, r);
     finish_rec(sc, zlen, info, rec);
 
     for (int j = 0; j < n; ++j) rec->n_missing += geno[j].g == 3 && !geno[j].has_dosage;
