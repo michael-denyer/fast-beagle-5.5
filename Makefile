@@ -100,10 +100,10 @@ $(UNIT_CHECKS): check-%: build/%
 
 # Sanitizer options, which other builds ignore. oom_test needs an oversize
 # request to return NULL, and reads stderr, so AddressSanitizer's warning about
-# that request goes to a file. In refusals_test and vcf_it_test, util_exit
-# leaves memory allocated by design.
+# that request goes to a file. In the tests without leak checks, util_exit or
+# util_oom leaves memory allocated by design.
 check-blbutil/oom_test: UNIT_ENV = ASAN_OPTIONS=allocator_may_return_null=1:log_path=build/blbutil/oom_test.asan TSAN_OPTIONS=allocator_may_return_null=1
-check-bref/refusals_test check-vcf/vcf_it_test: UNIT_ENV = ASAN_OPTIONS=detect_leaks=0
+check-bref/refusals_test check-vcf/vcf_it_test $(filter %/append_failure_test,$(UNIT_CHECKS)): UNIT_ENV = ASAN_OPTIONS=detect_leaks=0
 
 # vcf_index_test writes its synthetic VCFs to the directory it is given.
 check-output/vcf_index_test: UNIT_ARGS = build/output/vcf-index

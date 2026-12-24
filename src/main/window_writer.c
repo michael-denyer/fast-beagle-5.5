@@ -21,6 +21,7 @@
 #include <htslib/bgzf.h>
 
 #include "bgen/bgen_writer.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/parallel.h"
 #include "blbutil/trace.h"
 #include "blbutil/utilities.h"
@@ -89,14 +90,14 @@ static uint64_t fold_probs(uint64_t h, const float *fa, int n) {
 }
 
 static void put_sep(kstring_t *s, int first) {
-    kputc(first ? ':' : ',', s);
+    util_kputc(first ? ':' : ',', s);
 }
 
 /* A marker with no ALT allele has no DS, AP1 or AP2 values. VCF lets only
  * trailing subfields be dropped, so they print as missing before GP. Beagle
  * drops them, which shifts GP into DS (docs/beagle-divergences.md). */
 static void put_missing_allele_fields(kstring_t *s, bool ap) {
-    kputs(ap ? ":.:.:." : ":.", s);
+    util_kputs(ap ? ":.:.:." : ":.", s);
 }
 
 /* A sample's call as its fields print it. */
@@ -115,16 +116,16 @@ static printed_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool
     rb->hap_cnt += 2;
     if (trace_on()) rb->digest = fold_probs(fold_probs(rb->digest, a1, n), a2, n);
     if (a1[0] == 1.0f && a2[0] == 1.0f && n < 5) {
-        kputs(hom_ref[n].s, s);
+        util_kputs(hom_ref[n].s, s);
         return (printed_call){.a1 = 0, .a2 = 0, .ds = n > 1 ? ds_vals[0] : NULL, .exact = true};
     }
     scale(a1, n);
     scale(a2, n);
     int allele1 = max_index(a1, n), allele2 = max_index(a2, n);
-    kputc('\t', s);
-    kputw(allele1, s);
-    kputc('|', s);
-    kputw(allele2, s);
+    util_kputc('\t', s);
+    util_kputw(allele1, s);
+    util_kputc('|', s);
+    util_kputw(allele2, s);
     const char *ds1 = NULL;
     for (int a = 1; a < n; ++a) {
         float dose = a1[a] + a2[a];
@@ -134,16 +135,16 @@ static printed_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool
         put_sep(s, a == 1);
         const char *dose_str = ds(dose);
         if (a == 1) ds1 = dose_str;
-        kputs(dose_str, s);
+        util_kputs(dose_str, s);
     }
     if (ap) {
         for (int a = 1; a < n; ++a) {
             put_sep(s, a == 1);
-            kputs(ds(a1[a]), s);
+            util_kputs(ds(a1[a]), s);
         }
         for (int a = 1; a < n; ++a) {
             put_sep(s, a == 1);
-            kputs(ds(a2[a]), s);
+            util_kputs(ds(a2[a]), s);
         }
     }
     if (gp && n == 1) put_missing_allele_fields(s, ap);
@@ -153,7 +154,7 @@ static printed_call add_diploid(out_rec *rb, float *a1, float *a2, bool ap, bool
                 float prob = a1[i1] * a2[i2];
                 if (i1 != i2) prob += a1[i2] * a2[i1];
                 put_sep(s, i2 == 0);
-                kputs(ds(prob), s);
+                util_kputs(ds(prob), s);
             }
         }
     }
@@ -167,8 +168,8 @@ static printed_call add_haploid(out_rec *rb, float *a1, bool ap) {
     if (trace_on()) rb->digest = fold_probs(rb->digest, a1, n);
     scale(a1, n);
     int allele1 = max_index(a1, n);
-    kputc('\t', s);
-    kputw(allele1, s);
+    util_kputc('\t', s);
+    util_kputw(allele1, s);
     const char *ds1 = NULL;
     for (int a = 1; a < n; ++a) {
         float dose = a1[a];
@@ -178,12 +179,12 @@ static printed_call add_haploid(out_rec *rb, float *a1, bool ap) {
         put_sep(s, a == 1);
         const char *dose_str = ds(dose);
         if (a == 1) ds1 = dose_str;
-        kputs(dose_str, s);
+        util_kputs(dose_str, s);
     }
     if (ap) {
         for (int a = 1; a < n; ++a) {
             put_sep(s, a == 1);
-            kputs(ds(a1[a]), s);
+            util_kputs(ds(a1[a]), s);
         }
     }
     return (printed_call){.a1 = allele1, .a2 = 0, .ds = ds1, .exact = false};
@@ -205,9 +206,9 @@ static float r2(const out_rec *rb, int allele, int n_input_targ_haps) {
 void window_writer_rec_trace(const out_rec *rb, int cluster, int m) {
     int n_input_targ_haps = rb->writer->n_haps;
     kstring_t s = {0, 0, NULL};
-    ksprintf(&s, "rec\t%d\t%d\t%" PRIx64, cluster, m, rb->digest);
+    util_ksprintf(&s, "rec\t%d\t%d\t%" PRIx64, cluster, m, rb->digest);
     for (int a = 1; a < rb->n_alleles; ++a) {
-        ksprintf(&s, "\t%" PRIx32 ":%" PRIx32 ":%" PRIx32, jnum_float_bits(rb->sum_al_probs[a]),
+        util_ksprintf(&s, "\t%" PRIx32 ":%" PRIx32 ":%" PRIx32, jnum_float_bits(rb->sum_al_probs[a]),
                 jnum_float_bits(rb->sum_al_probs2[a]), jnum_float_bits(r2(rb, a, n_input_targ_haps)));
     }
     trace_line("T5d", "%s", s.s);
@@ -216,18 +217,18 @@ void window_writer_rec_trace(const out_rec *rb, int cluster, int m) {
 
 static void put_info(const out_rec *rb, bool is_imputed, int n_input_targ_haps, kstring_t *l) {
     if (rb->n_alleles == 1) {
-        if (is_imputed) kputs("IMP", l);
+        if (is_imputed) util_kputs("IMP", l);
         return;
     }
     char buf[32];
     for (int a = 1; a < rb->n_alleles; ++a) {
-        kputs(a == 1 ? "DR2=" : ",", l);
-        kputs(r2_str(r2(rb, a, n_input_targ_haps)), l);
+        util_kputs(a == 1 ? "DR2=" : ",", l);
+        util_kputs(r2_str(r2(rb, a, n_input_targ_haps)), l);
     }
     for (int a = 1; a < rb->n_alleles; ++a) {
-        kputs(a == 1 ? ";AF=" : ",", l);
+        util_kputs(a == 1 ? ";AF=" : ",", l);
         jnum_format_fixed(buf, sizeof buf, (double)(rb->sum_al_probs[a] / n_input_targ_haps), 4);
-        kputs(buf, l);
+        util_kputs(buf, l);
     }
     /* ImputedRecBuilder.extractEnd */
     span info = marker_info(rb->mk);
@@ -235,21 +236,21 @@ static void put_info(const out_rec *rb, bool is_imputed, int n_input_targ_haps, 
         if (memcmp(info.s + j, "END=", 4) == 0) {
             int k = j + 4;
             while (k < info.n && info.s[k] != ';') ++k;
-            kputc(';', l);
-            kputsn(info.s + j, (size_t)(k - j), l);
+            util_kputc(';', l);
+            util_kputsn(info.s + j, (size_t)(k - j), l);
             break;
         }
     }
-    if (is_imputed) kputs(";IMP", l);
+    if (is_imputed) util_kputs(";IMP", l);
 }
 
 /* ImputedRecBuilder.defaultHomRefFields and homRefFields */
 static void hom_ref_fields(kstring_t *fields, bool ap, bool gp) {
-    kputs("\t0|0", &fields[1]);
-    kputs("\t0|0:0", &fields[2]);
+    util_kputs("\t0|0", &fields[1]);
+    util_kputs("\t0|0:0", &fields[2]);
     for (int j = 3; j < 5; ++j) {
-        kputsn(fields[j - 1].s, fields[j - 1].l, &fields[j]);
-        kputs(",0", &fields[j]);
+        util_kputsn(fields[j - 1].s, fields[j - 1].l, &fields[j]);
+        util_kputs(",0", &fields[j]);
     }
     for (int n_al = 1; n_al < 5; ++n_al) {
         kstring_t *s = &fields[n_al];
@@ -257,18 +258,18 @@ static void hom_ref_fields(kstring_t *fields, bool ap, bool gp) {
             for (int rep = 0; rep < 2; ++rep) {
                 for (int a = 1; a < n_al; ++a) {
                     put_sep(s, a == 1);
-                    kputs(ds_vals[0], s);
+                    util_kputs(ds_vals[0], s);
                 }
             }
         }
         if (gp) {
             if (n_al == 1) put_missing_allele_fields(s, ap);
-            kputc(':', s);
-            kputs(ds_vals[100], s);
+            util_kputc(':', s);
+            util_kputs(ds_vals[100], s);
             for (int i2 = 1; i2 < n_al; ++i2) {
                 for (int i1 = 0; i1 <= i2; ++i1) {
-                    kputc(',', s);
-                    kputs(ds_vals[0], s);
+                    util_kputc(',', s);
+                    util_kputs(ds_vals[0], s);
                 }
             }
         }
@@ -277,7 +278,7 @@ static void hom_ref_fields(kstring_t *fields, bool ap, bool gp) {
 
 /* Writes ww->line followed by a newline and empties it. */
 static void write_line(window_writer *ww) {
-    kputc('\n', &ww->line);
+    util_kputc('\n', &ww->line);
     if (bgzf_write(ww->out, ww->line.s, ww->line.l) < 0) util_exit("Error writing %s", ww->path);
     ww->n_written += ww->line.l;
     ww->line.l = 0;
@@ -300,37 +301,37 @@ window_writer *window_writer_open(const par *p, const run_outputs *out, const sa
     time_t now = time(NULL);
     strftime(date, sizeof date, "%Y%m%d", localtime(&now));
     kstring_t *l = &ww->line;
-    kputs("##fileformat=VCFv4.2", l);
+    util_kputs("##fileformat=VCFv4.2", l);
     write_line(ww);
-    ksprintf(l, "##filedate=%s", date);
+    util_ksprintf(l, "##filedate=%s", date);
     write_line(ww);
-    kputs("##source=\"beagle.27Feb25.75f.jar\"", l);
+    util_kputs("##source=\"beagle.27Feb25.75f.jar\"", l);
     write_line(ww);
-    kputs("##INFO=<ID=AF,Number=A,Type=Float,Description=\"Estimated ALT Allele Frequencies\">", l);
+    util_kputs("##INFO=<ID=AF,Number=A,Type=Float,Description=\"Estimated ALT Allele Frequencies\">", l);
     write_line(ww);
-    kputs("##INFO=<ID=DR2,Number=A,Type=Float,Description=\"Dosage R-Squared: estimated squared correlation between "
+    util_kputs("##INFO=<ID=DR2,Number=A,Type=Float,Description=\"Dosage R-Squared: estimated squared correlation between "
             "estimated REF dose [P(RA) + 2*P(RR)] and true REF dose\">", l);
     write_line(ww);
-    kputs("##INFO=<ID=IMP,Number=0,Type=Flag,Description=\"Imputed marker\">", l);
+    util_kputs("##INFO=<ID=IMP,Number=0,Type=Flag,Description=\"Imputed marker\">", l);
     write_line(ww);
-    kputs("##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">", l);
+    util_kputs("##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">", l);
     write_line(ww);
-    kputs("##FORMAT=<ID=DS,Number=A,Type=Float,Description=\"estimated ALT dose [P(RA) + 2*P(AA)]\">", l);
+    util_kputs("##FORMAT=<ID=DS,Number=A,Type=Float,Description=\"estimated ALT dose [P(RA) + 2*P(AA)]\">", l);
     write_line(ww);
     if (p->ap) {
-        kputs("##FORMAT=<ID=AP1,Number=A,Type=Float,Description=\"estimated ALT dose on first haplotype\">", l);
+        util_kputs("##FORMAT=<ID=AP1,Number=A,Type=Float,Description=\"estimated ALT dose on first haplotype\">", l);
         write_line(ww);
-        kputs("##FORMAT=<ID=AP2,Number=A,Type=Float,Description=\"estimated ALT dose on second haplotype\">", l);
+        util_kputs("##FORMAT=<ID=AP2,Number=A,Type=Float,Description=\"estimated ALT dose on second haplotype\">", l);
         write_line(ww);
     }
     if (p->gp) {
-        kputs("##FORMAT=<ID=GP,Number=G,Type=Float,Description=\"Estimated Genotype Probability\">", l);
+        util_kputs("##FORMAT=<ID=GP,Number=G,Type=Float,Description=\"Estimated Genotype Probability\">", l);
         write_line(ww);
     }
-    kputs("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT", l);
+    util_kputs("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT", l);
     for (int j = 0; j < s->n; ++j) {
-        kputc('\t', l);
-        kputs(s->ids[j], l);
+        util_kputc('\t', l);
+        util_kputs(s->ids[j], l);
     }
     write_line(ww);
     ww->index = p->tbi ? vcf_index_new(run_outputs_work_path(out, RUN_OUTPUT_VCF),
@@ -343,7 +344,7 @@ void window_writer_begin_window(window_writer *ww, const window *w) {
 }
 
 static void put_span(span sp, kstring_t *l) {
-    kputsn(sp.s, (size_t)sp.n, l);
+    util_kputsn(sp.s, (size_t)sp.n, l);
 }
 
 void window_writer_rec_begin(const window_writer *ww, out_rec *r, const marker *mk, out_rec_kind kind) {
@@ -360,15 +361,15 @@ void window_writer_rec_begin(const window_writer *ww, out_rec *r, const marker *
     if (ww->bgen != NULL) r->bgen = bgen_rec_begin(ww->bgen, r->bgen, mk);
     if (kind == OUT_PHASED) {
         put_span(marker_info(mk), &r->info);
-        kputs("GT", &r->fields);
+        util_kputs("GT", &r->fields);
     } else {
         int n = r->n_alleles;
         r->sum_al_probs = util_realloc(r->sum_al_probs, (size_t)n * sizeof *r->sum_al_probs);
         r->sum_al_probs2 = util_realloc(r->sum_al_probs2, (size_t)n * sizeof *r->sum_al_probs2);
         for (int a = 0; a < n; ++a) r->sum_al_probs[a] = r->sum_al_probs2[a] = 0.0f;
-        kputs("GT:DS", &r->fields);
-        if (ww->ap) kputs(":AP1:AP2", &r->fields);
-        if (ww->gp) kputs(":GP", &r->fields);
+        util_kputs("GT:DS", &r->fields);
+        if (ww->ap) util_kputs(":AP1:AP2", &r->fields);
+        if (ww->gp) util_kputs(":GP", &r->fields);
     }
 }
 
@@ -382,13 +383,13 @@ static void rec_free(out_rec *r) {
 }
 
 void window_writer_rec_gt(out_rec *r, int a1, int a2) {
-    kputc('\t', &r->fields);
-    kputw(a1, &r->fields);
+    util_kputc('\t', &r->fields);
+    util_kputw(a1, &r->fields);
     bool diploid = r->writer->samples->is_diploid[r->n_samples];
     r->hap_cnt += diploid ? 2 : 1;
     if (diploid) {
-        kputc('|', &r->fields);
-        kputw(a2, &r->fields);
+        util_kputc('|', &r->fields);
+        util_kputw(a2, &r->fields);
     }
     if (r->bgen) bgen_rec_set_gt(r->bgen, r->n_samples, a1, a2, NULL);
     ++r->n_samples;
@@ -418,20 +419,20 @@ static void encode(bgen_scratch *scratch, out_rec *r) {
 static void put(window_writer *ww, out_rec *r) {
     kstring_t *l = &ww->line;
     const marker *mk = r->mk;
-    kputs(marker_chrom(mk), l);
-    kputc('\t', l);
-    kputw(mk->pos, l);
-    kputc('\t', l);
+    util_kputs(marker_chrom(mk), l);
+    util_kputc('\t', l);
+    util_kputw(mk->pos, l);
+    util_kputc('\t', l);
     put_span(marker_id(mk), l);
-    kputc('\t', l);
+    util_kputc('\t', l);
     put_span(marker_alleles(mk), l);
-    kputs("\t.\t", l);
-    kputs(r->kind == OUT_PHASED ? "." : "PASS", l);
-    kputc('\t', l);
-    kputsn(r->info.s, r->info.l, l);
+    util_kputs("\t.\t", l);
+    util_kputs(r->kind == OUT_PHASED ? "." : "PASS", l);
+    util_kputc('\t', l);
+    util_kputsn(r->info.s, r->info.l, l);
     size_t info_end = l->l;
-    kputc('\t', l);
-    kputsn(r->fields.s, r->fields.l, l);
+    util_kputc('\t', l);
+    util_kputsn(r->fields.s, r->fields.l, l);
     /* + 1 for the newline write_line adds */
     if (ww->index != NULL) vcf_index_add(ww->index, l->s, info_end, ww->n_written + l->l + 1);
     write_line(ww);

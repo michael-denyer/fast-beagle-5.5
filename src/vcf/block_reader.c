@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "beagleutil/chrom_ids.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 #include "jcompat/jutf8.h"
 #include "vcf/line_batch.h"
@@ -67,7 +68,7 @@ static void index_chrom(const char *line, size_t len) {
         return;
     }
     kstring_t id = {0, 0, NULL};
-    kputsn(line, id_len, &id);
+    util_kputsn(line, id_len, &id);
     jutf8_sanitize(&id);
     chrom_ids_index(id.s, id.l);
     free(id.s);

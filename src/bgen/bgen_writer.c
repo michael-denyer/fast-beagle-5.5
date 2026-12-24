@@ -23,18 +23,19 @@
 
 #include "bgen/bgen_internal.h"
 #include "bgen/plink2_num.h"
+#include "blbutil/kstring_util.h"
 #include "blbutil/utilities.h"
 
 enum { BGEN_HEADER_LEN = 20, BGEN_FLAGS = 0x80000009 };
 
 void put_u16(kstring_t *s, uint32_t v) {
     if (v > 0xffff) util_exit("bgen: field of %u bytes is too long for BGEN", v);
-    kputc_((char)(v & 0xff), s);
-    kputc_((char)(v >> 8), s);
+    util_kputc_((char)(v & 0xff), s);
+    util_kputc_((char)(v >> 8), s);
 }
 
 void put_u32(kstring_t *s, uint32_t v) {
-    for (int k = 0; k < 4; ++k) kputc_((char)((v >> (8 * k)) & 0xff), s);
+    for (int k = 0; k < 4; ++k) util_kputc_((char)((v >> (8 * k)) & 0xff), s);
 }
 
 static void write_bytes(bgen_writer *bw, const void *p, size_t n) {
@@ -75,14 +76,14 @@ bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const sample
     put_u32(h, BGEN_HEADER_LEN);
     put_u32(h, 0);  /* variant count, written at close */
     put_u32(h, (uint32_t)s->n);
-    kputsn("bgen", 4, h);
+    util_kputsn("bgen", 4, h);
     put_u32(h, BGEN_FLAGS);
     put_u32(h, sample_block_len);
     put_u32(h, (uint32_t)s->n);
     for (int j = 0; j < s->n; ++j) {
         size_t len = strlen(s->ids[j]);
         put_u16(h, (uint32_t)len);
-        kputsn(s->ids[j], len, h);
+        util_kputsn(s->ids[j], len, h);
     }
     write_bytes(bw, h->s, h->l);
     h->l = 0;
@@ -251,7 +252,7 @@ void finish_rec(bgen_scratch *sc, size_t zlen, span info, bgen_rec *rec) {
     const char *tab = memchr(alleles.s, '\t', (size_t)alleles.n);
     int ref_len = (int)(tab - alleles.s);
     span dr2 = bgen_info_value(info, "DR2"), af = bgen_info_value(info, "AF");
-    ksprintf(&rec->info, "%s\t%d\t%.*s\t%.*s\t%.*s\t%.*s\t%.*s\t%d\n", marker_chrom(mk), mk->pos, id.n, id.s, ref_len,
+    util_ksprintf(&rec->info, "%s\t%d\t%.*s\t%.*s\t%.*s\t%.*s\t%.*s\t%d\n", marker_chrom(mk), mk->pos, id.n, id.s, ref_len,
             alleles.s, alleles.n - ref_len - 1, tab + 1, dr2.n, dr2.s, af.n, af.s, bgen_info_flag(info, "IMP"));
 }
 
@@ -259,9 +260,9 @@ void put_variant_id(kstring_t *r, const marker *mk, const char *chrom, int n_all
     span id = marker_id(mk);
     put_u16(r, 0);
     put_u16(r, (uint32_t)id.n);
-    kputsn(id.s, (size_t)id.n, r);
+    util_kputsn(id.s, (size_t)id.n, r);
     put_u16(r, (uint32_t)strlen(chrom));
-    kputs(chrom, r);
+    util_kputs(chrom, r);
     put_u32(r, (uint32_t)mk->pos);
     put_u16(r, (uint32_t)n_alleles);
 }
