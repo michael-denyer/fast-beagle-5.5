@@ -99,6 +99,7 @@ trace_threads() {
 checks() {
 step setup fixtures tests/fetch-fixtures.sh --ensure
 step core gate-tier tests/check-gate-tier.sh
+step core coverage-logs python3 tests/check_coverage_logs.py
 step core log-recording python3 tests/check_log_recording.py
 step core make-phase python3 tests/check_make_phase.py
 step core lock-exit python3 tests/check_lock_exit.py
