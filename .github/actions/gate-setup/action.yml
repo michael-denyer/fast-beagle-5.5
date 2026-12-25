@@ -11,6 +11,20 @@ inputs:
 runs:
   using: composite
   steps:
+    # GitHub's macOS image keeps its Temurin JDKs in folders named arm64, but
+    # setup-java looks for aarch64 and ignores a folder with no .complete marker
+    # beside it. Without both it asks api.adoptium.net for a download, and the
+    # gate fails when that is down.
+    - name: Let setup-java find the runner's Java 21 (macOS)
+      if: runner.os == 'macOS' && inputs.htslib-only != 'true'
+      shell: bash
+      run: |
+        for jdk in "$RUNNER_TOOL_CACHE"/Java_Temurin-Hotspot_jdk/21.*; do
+          if [ -d "$jdk/arm64" ] && [ ! -e "$jdk/aarch64" ]; then
+            ln -s arm64 "$jdk/aarch64"
+            touch "$jdk/aarch64.complete"
+          fi
+        done
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
       if: inputs.htslib-only != 'true'
       with:
