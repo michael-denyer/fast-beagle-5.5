@@ -59,7 +59,7 @@ sudo apt-get install libhts-dev  # Debian and Ubuntu
 make -C fast-beagle-5.5
 ```
 
-`make` builds the binary `build/beagle`. `make install` installs it as `$(PREFIX)/bin/fast-beagle`, with `PREFIX` `/usr/local` by default, and honours `DESTDIR`.
+`make` builds the binary `build/beagle`. `make install` installs it as `$(PREFIX)/bin/fast-beagle`, with `PREFIX` `/usr/local` by default, and honours `DESTDIR`. Compiler warnings stop the build. If a newer compiler adds one, build with `make WERROR=`.
 
 ## Getting started
 
