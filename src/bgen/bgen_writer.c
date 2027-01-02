@@ -42,11 +42,19 @@ static void write_bytes(bgen_writer *bw, const void *p, size_t n) {
     if (fwrite(p, 1, n, bw->bgen) != n) util_exit("Error writing %s", bw->bgen_path);
 }
 
-bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const samples *s) {
-    if (p->bgen == BGEN_PLINK2) {
-        for (int j = 0; j < s->n; ++j)
-            if (strcmp(s->ids[j], "0") == 0) util_exit("bgen=plink2: sample ID cannot be '0'");
+/* Spaces separate the .sample columns, and plink2 also splits its own sample
+ * file at any byte up to a space. */
+static void check_sample_ids(const par *p, const samples *s) {
+    for (int j = 0; j < s->n; ++j) {
+        const char *id = s->ids[j];
+        if (p->bgen == BGEN_PLINK2 && strcmp(id, "0") == 0) util_exit("bgen=plink2: sample ID cannot be '0'");
+        for (const char *c = id; *c != '\0'; ++c)
+            if ((unsigned char)*c <= ' ') util_exit("bgen=: sample ID '%s' contains whitespace, which splits it in the .sample file", id);
     }
+}
+
+bgen_writer *bgen_writer_open(const par *p, const run_outputs *out, const samples *s) {
+    check_sample_ids(p, s);
     bgen_writer *bw = util_malloc(sizeof *bw);
     *bw = (bgen_writer){0};
     bw->mode = p->bgen;
