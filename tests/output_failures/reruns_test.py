@@ -360,11 +360,12 @@ class RerunsAndInterrupts(unittest.TestCase):
     def test_other_file_at_csi_path_is_kept(self):
         csi_bytes = gzip.compress(b"CSI\1" + bytes(32))
         cases = {
-            "text": lambda other: other.write_text("from another program"),
-            "directory": lambda other: other.mkdir(),
-            "link to itself": lambda other: other.symlink_to("result.vcf.gz.csi"),
-            "unreadable": lambda other: (other.write_bytes(csi_bytes), other.chmod(0)),
-            "index": lambda other: other.write_bytes(csi_bytes),
+            "text": lambda csi: csi.write_text("from another program"),
+            "overwritten": lambda csi: csi.write_text("from another program"),
+            "directory": lambda csi: csi.mkdir(),
+            "link to itself": lambda csi: csi.symlink_to(csi.name),
+            "unreadable": lambda csi: (csi.write_bytes(csi_bytes), csi.chmod(0)),
+            "index": lambda csi: csi.write_bytes(csi_bytes),
         }
         for name, make in cases.items():
             for old_csi in (True, False):
@@ -377,6 +378,7 @@ class RerunsAndInterrupts(unittest.TestCase):
                     self.assertEqual(first.returncode, 0, first.stderr)
                     if old_csi:
                         csi.write_bytes(csi_bytes)
+                        os.utime(csi, (0, 0))
                     os.mkfifo(fifo)
                     proc = subprocess.Popen(
                         [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}"],
@@ -386,20 +388,20 @@ class RerunsAndInterrupts(unittest.TestCase):
                     )
                     try:
                         with self.await_staged_vcf(proc, fifo):
-                            # Made before the old index goes, so that it cannot get the same inode number.
-                            other = root / "other"
-                            make(other)
-                            inode = other.lstat().st_ino
-                            csi.unlink(missing_ok=True)
-                            other.rename(csi)
+                            # Linux can give the new file the inode number of the deleted one.
+                            if name != "overwritten":
+                                csi.unlink(missing_ok=True)
+                            make(csi)
+                            made = csi.lstat()
                         warning = f"\nWarning: delete the old index {csi}, which tabix reads before a .tbi index\n"
-                        said = warning if name == "index" else ""
+                        said = warning if name in ("index", "unreadable") else ""
                         self.assertEqual((proc.wait(timeout=60), proc.stderr.read()), (0, said))
                     finally:
                         proc.kill()
                         proc.wait()
                         proc.stderr.close()
-                    self.assertEqual(csi.lstat().st_ino, inode)
+                    kept = csi.lstat()
+                    self.assertEqual((kept.st_ino, kept.st_mtime_ns), (made.st_ino, made.st_mtime_ns))
                     self.assertFalse(list(root.glob("result.tmp.*")))
                     with gzip.open(root / "result.vcf.gz", "rt") as f:
                         self.assertEqual(sum(line.startswith("1\t") for line in f), 5000)

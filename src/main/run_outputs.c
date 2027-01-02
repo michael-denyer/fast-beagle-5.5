@@ -383,8 +383,10 @@ void run_outputs_skip_index(run_outputs *out) {
 char *run_outputs_leftover_csi(const run_outputs *out) {
     kstring_t path = {0, 0, NULL};
     util_ksprintf(&path, "%s.csi", out->paths[RUN_OUTPUT_VCF]);
-    /* existing_index ends the run on a file that it cannot read. */
-    if (access(path.s, R_OK) == 0 && existing_index(path.s, RUN_OUTPUT_CSI)) return path.s;
+    struct stat st;
+    /* tabix stops at a .csi that it cannot read, and existing_index would end the run. */
+    if (stat(path.s, &st) == 0 && S_ISREG(st.st_mode)
+            && (access(path.s, R_OK) != 0 || existing_index(path.s, RUN_OUTPUT_CSI))) return path.s;
     free(path.s);
     return NULL;
 }
@@ -400,7 +402,8 @@ void run_outputs_publish(run_outputs *out) {
         bool changed = exists ? !r->existed || st.st_dev != r->prior.st_dev || st.st_ino != r->prior.st_ino
                 : errno != ENOENT;
         if (f == RUN_OUTPUT_CSI) {
-            if (changed) r->existed = false;   /* not the old index, so it stays */
+            /* Another program's file stays. It can have the inode number of a deleted index. */
+            if (changed || (exists && st.st_mtime != r->prior.st_mtime)) r->existed = false;
             continue;
         }
         if (changed) keep_staged(out, out->paths[f]);

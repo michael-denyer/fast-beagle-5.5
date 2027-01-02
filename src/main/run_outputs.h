@@ -30,7 +30,8 @@ void run_outputs_publish(run_outputs *out);
 /* The VCF cannot have the index that tbi=true asked for: publish without it. */
 void run_outputs_skip_index(run_outputs *out);
 /* After publication: the path of a .csi index that could not be removed or
- * that appeared during the run, or NULL. The caller frees it. */
+ * that appeared during the run, or of a .csi file that cannot be read, or
+ * NULL. The caller frees it. */
 char *run_outputs_leftover_csi(const run_outputs *out);
 const char *run_outputs_work_path(const run_outputs *out, run_output_file file);
 /* Open and check the actual destination before truncation. Direct VCF
