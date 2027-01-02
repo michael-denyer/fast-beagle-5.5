@@ -89,7 +89,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
   - On macOS it ends the run around the truncation of an existing BGEN file, with SIGTERM or a failed truncation, and checks that the file is removed only if its old contents are already gone. On Linux it checks the failed truncation with a sealed memory file.
 - `run_errors_test.py` checks which error a failed run reports and which outputs it leaves. It covers the order of the errors found before the run starts, a blocked output path, and a malformed record or a cut gzip stream that the run reads ahead of the window whose error it must report. It checks that nonfinite phased BGEN probabilities fail with a message and leave no BGEN files. On Linux it checks that a failed write of the log keeps the completed outputs.
 - `input_values_test.py` checks unusual input. A chromosome name with Java whitespace must be refused, and so must a sample named `0` with `bgen=plink2`. A large `ne=` must saturate the reported population size as Java does. Traced and untraced output must match across a switch from supplied to estimated phase.
-- `large_inputs_test.py` phases 24,000 samples with the same heterozygous genotypes, as in an F1 cross. The run must finish, although the samples form more pairs than an `int` can count.
+- `large_inputs_test.py` phases 24,000 samples with the same heterozygous genotypes, as in an F1 cross. The run must finish, although a list of every pair of them would need a capacity past the `int` limit. ThreadSanitizer runs skip it, because it takes over a minute there.
 
 ## Compare trace seams
 
