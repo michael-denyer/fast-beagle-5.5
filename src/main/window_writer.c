@@ -535,11 +535,12 @@ void window_writer_print_phased(window_writer *ww, const window *w, int start, i
     window_writer_print_records(ww, n_tasks, n < PHASED_STEP ? n : PHASED_STEP, phased_build, NULL, &c);
 }
 
-void window_writer_close(window_writer *ww) {
+char *window_writer_close(window_writer *ww) {
     if (bgzf_close(ww->out) != 0) util_exit("Error writing %s", ww->path);
-    if (ww->index != NULL) vcf_index_write(ww->index, ww->n_written);
+    char *no_index = ww->index != NULL ? vcf_index_write(ww->index, ww->n_written) : NULL;
     if (ww->bgen != NULL) bgen_writer_close(ww->bgen);
     for (int j = 0; j < 5; ++j) free(ww->hom_ref[j].s);
     free(ww->line.s);
     free(ww);
+    return no_index;
 }
