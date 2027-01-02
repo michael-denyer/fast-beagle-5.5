@@ -80,6 +80,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
 
 `tests/check_output_failures.py build/beagle` runs every `tests/output_failures/<name>_test.py`, so a new part needs only its file. `unittest` skips a file whose `<name>` is not a Python identifier. A failed test, or a part that does not load, fails the check without stopping the other parts. `-k` selects tests by file, class or test name, so `-k collisions` runs one part. The gate runs the check normally and under the sanitizers, with leak detection off for the expected failures. The parts are:
 
+- `signals_test.py` checks that a run whose standard output closes early, as with `| head`, still completes its files and exits 0. It also checks that a run that passes the file size limit reports the write error and exits 1.
 - `collisions_test.py` checks that log, VCF, BGEN and tabix destinations refuse collisions with input files, and with each other, before writing. It covers both BGEN modes, the tabix index, relative paths, symbolic links and hard links. It also checks that disabled outputs do not cause refusals.
 - `reruns_test.py` checks which files are left by a rerun, by a run that is interrupted and by an error on another thread.
   - At a populated prefix it checks early refusal, a VCF write error under a file size limit, a failed BGEN export, a blocked sample path and successful replacement with preserved VCF permissions and group. It checks in-place rewriting when the directory is read-only and an early refusal there when the run would create an index. On macOS it checks that a directory denying only new subdirectories still accepts the index.
@@ -89,7 +90,6 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
   - On macOS it ends the run around the truncation of an existing BGEN file, with SIGTERM or a failed truncation, and checks that the file is removed only if its old contents are already gone. On Linux it checks the failed truncation with a sealed memory file.
 - `run_errors_test.py` checks which error a failed run reports and which outputs it leaves. It covers the order of the errors found before the run starts, a blocked output path, and a malformed record or a cut gzip stream that the run reads ahead of the window whose error it must report. It checks that nonfinite phased BGEN probabilities fail with a message and leave no BGEN files. On Linux it checks that a failed write of the log keeps the completed outputs.
 - `input_values_test.py` checks unusual input. A chromosome name with Java whitespace must be refused, and so must a sample named `0` with `bgen=plink2`. A large `ne=` must saturate the reported population size as Java does. Traced and untraced output must match across a switch from supplied to estimated phase.
-- `signals_test.py` checks that a run whose standard output closes early, as with `| head`, still completes its files and exits 0. It also checks that a run that passes the file size limit reports the write error and exits 1.
 
 ## Compare trace seams
 
