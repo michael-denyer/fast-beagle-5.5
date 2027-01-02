@@ -133,7 +133,7 @@ genetic_map *genetic_map_open(const char *map_path, const chrom_interval *interv
     gm->plink = true;
     /* PlinkGenMap.divideByChrom, keeping only the interval's chromosome if given. */
     const char *keep = interval == NULL ? NULL : chrom_ids_id(interval->chrom_index);
-    line_reader *r = line_reader_open(map_path, 1);
+    line_reader *r = line_reader_open_gzip(map_path);
     kstring_t line = {0, 0, NULL};
     while (line_reader_next(r, &line)) {
         span f[4];

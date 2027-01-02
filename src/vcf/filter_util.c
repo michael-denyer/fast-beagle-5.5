@@ -20,7 +20,7 @@
 str_set *filter_id_set(const char *path) {
     if (path == NULL) return NULL;
     str_set *set = str_set_new();
-    line_reader *r = line_reader_open(path, 1);
+    line_reader *r = line_reader_open_gzip(path);
     kstring_t line = {0, 0, NULL};
     while (line_reader_next(r, &line)) {
         /* String.trim, then StringUtil.countFields on white space (chars <= ' '). */

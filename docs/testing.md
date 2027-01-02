@@ -89,6 +89,7 @@ Every log run must also pass its recorded exit and VCF hash checks. Recording st
   - On macOS it ends the run around the truncation of an existing BGEN file, with SIGTERM or a failed truncation, and checks that the file is removed only if its old contents are already gone. On Linux it checks the failed truncation with a sealed memory file.
 - `run_errors_test.py` checks which error a failed run reports and which outputs it leaves. It covers the order of the errors found before the run starts, a blocked output path, and a malformed record or a cut gzip stream that the run reads ahead of the window whose error it must report. It checks that nonfinite phased BGEN probabilities fail with a message and leave no BGEN files. On Linux it checks that a failed write of the log keeps the completed outputs.
 - `input_values_test.py` checks unusual input. A chromosome name with Java whitespace must be refused, and so must a sample named `0` with `bgen=plink2`. A large `ne=` must saturate the reported population size as Java does. Traced and untraced output must match across a switch from supplied to estimated phase.
+- `input_files_test.py` checks how a run reads compressed input. A bgzipped `excludesamples=`, `excludemarkers=` or `map=` file must keep a last line that has no newline, and split at a lone CR, as Beagle's gzip reader does. A gzip or BGZF `gt=` read from a named pipe must give the same records as the file.
 
 ## Compare trace seams
 
