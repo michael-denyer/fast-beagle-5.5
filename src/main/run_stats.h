@@ -47,6 +47,8 @@ void run_stats_stage1(run_stats *rs, const phase_data *pd, int64_t nanos);
 void run_stats_stage2(run_stats *rs, int64_t nanos);
 /* imputationNanos and printImputationUpdate */
 void run_stats_imputation(run_stats *rs, int64_t nanos);
+/* fast-beagle only: warns on standard error and in the log. */
+void run_stats_no_index(run_stats *rs, const char *vcf_path, const char *reason);
 /* printSummaryAndClose */
 void run_stats_close(run_stats *rs, int64_t n_targ_markers, int64_t n_markers);
 

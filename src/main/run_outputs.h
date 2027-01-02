@@ -11,13 +11,15 @@
 typedef struct run_outputs run_outputs;
 typedef enum {
     RUN_OUTPUT_VCF, RUN_OUTPUT_LOG, RUN_OUTPUT_BGEN, RUN_OUTPUT_INFO,
-    RUN_OUTPUT_SAMPLE, RUN_OUTPUT_TBI, RUN_OUTPUT_COUNT
+    RUN_OUTPUT_SAMPLE, RUN_OUTPUT_TBI,
+    RUN_OUTPUT_CSI,   /* never written: an earlier index, invalidated with its VCF */
+    RUN_OUTPUT_COUNT
 } run_output_file;
 
 /* Check destinations against inputs and each other during parameter
  * validation, before opening any writer. */
 run_outputs *run_outputs_new(const par *p);
-/* Paths include an existing tabix index scheduled for invalidation. */
+/* Paths include an existing index scheduled for invalidation. */
 const char *run_outputs_path(const run_outputs *out, run_output_file file);
 /* Before starting workers and opening any BGEN file, stage replacements of
  * ordinary data files. From then on exit() on any thread, SIGHUP, SIGINT and
@@ -25,6 +27,8 @@ const char *run_outputs_path(const run_outputs *out, run_output_file file);
  * Publish after closing every writer, before closing the log. */
 void run_outputs_stage(run_outputs *out, const par *p);
 void run_outputs_publish(run_outputs *out);
+/* The VCF cannot have the index that tbi=true asked for: publish without it. */
+void run_outputs_skip_index(run_outputs *out);
 const char *run_outputs_work_path(const run_outputs *out, run_output_file file);
 /* Open and check the actual destination before truncation. Direct VCF
  * writes invalidate the old index. A failed open calls util_exit. A BGEN

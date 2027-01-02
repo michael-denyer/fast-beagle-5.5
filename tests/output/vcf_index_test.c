@@ -1,11 +1,12 @@
 /*
  * vcf_index against htslib's tbx_index_build3 (tabix -p vcf): the two .tbi
  * files must be byte-identical, for VCFs written as window_writer writes them
- * by one thread and by several.
+ * by one thread and by several. Both must refuse the same records.
  *
  * Usage: vcf_index_test <dir>                  the synthetic cases, in <dir>
  *        vcf_index_test tabix <vcf.gz> <tbi>   writes tabix's index to <tbi>
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,10 +101,10 @@ static void start_index(writer *w, const char *path) {
     free(tbi.s);
 }
 
-static void close_writer(writer *w) {
+static char *close_writer(writer *w) {
     if (bgzf_close(w->out) != 0) exit(2);
-    vcf_index_write(w->index, w->n_written);
     free(w->line.s);
+    return vcf_index_write(w->index, w->n_written);
 }
 
 static char *slurp(const char *path, size_t *n) {
@@ -210,6 +211,53 @@ static void header_only(const char *path, int nthreads) {
     check("header-only", path, nthreads);
 }
 
+/* Three records, and why a .tbi file cannot index them, or NULL. */
+static void refusals(const char *path, int nthreads) {
+    enum { LIMIT = 1 << 29 };
+    static const char past_limit[] = "a .tbi index stops at 536870912";
+    static const struct {
+        const char *name;
+        struct { const char *chrom; int pos; const char *ref, *info; } recs[3];
+        const char *reason;
+    } cases[] = {
+        {"at-limit", {{"1", 1, "A", "."}, {"1", LIMIT, "A", "."}, {"2", 1, "A", "."}}, NULL},
+        {"pos-past-limit", {{"1", 1, "A", "."}, {"1", LIMIT + 1, "A", "."}, {"2", 1, "A", "."}}, past_limit},
+        {"ref-past-limit", {{"1", 1, "A", "."}, {"1", LIMIT, "AC", "."}, {"2", 1, "A", "."}}, past_limit},
+        {"end-past-limit", {{"1", 1, "A", "END=536870913"}, {"1", 2, "A", "."}, {"2", 1, "A", "."}}, past_limit},
+        {"split-chromosome", {{"1", 1, "A", "."}, {"2", 1, "A", "."}, {"1", 2, "A", "."}}, "1:2 is out of order"},
+        {"unsorted", {{"1", 1, "A", "."}, {"1", 3, "A", "."}, {"1", 2, "A", "."}}, "1:2 is out of order"},
+    };
+    kstring_t tbi = {0, 0, NULL}, tabix = {0, 0, NULL};
+    ksprintf(&tbi, "%s.tbi", path);
+    ksprintf(&tabix, "%s.tabix.tbi", path);
+    for (size_t c = 0; c < sizeof cases / sizeof *cases; ++c) {
+        writer w;
+        remove(tbi.s);
+        open_writer(&w, path, nthreads);
+        header(&w, 0);
+        start_index(&w, path);
+        for (int j = 0; j < 3; ++j)
+            record(&w, cases[c].recs[j].chrom, cases[c].recs[j].pos, cases[c].recs[j].ref, cases[c].recs[j].info, 3, 0);
+        char *reason = close_writer(&w);
+        size_t n;
+        char *written = slurp(tbi.s, &n);
+        bool refused = reason != NULL;
+        bool tabix_refused = tbx_index_build3(path, tabix.s, 0, 0, &tbx_conf_vcf) != 0;
+        bool expected = cases[c].reason == NULL ? !refused : refused && strstr(reason, cases[c].reason) != NULL;
+        if (!expected || tabix_refused != refused || (written == NULL) != refused) {
+            printf("FAIL %s nthreads=%d: reason %s, tabix %s\n", cases[c].name, nthreads, refused ? reason : "none",
+                    tabix_refused ? "refuses" : "accepts");
+            ++failures;
+        } else {
+            printf("pass %s nthreads=%d\n", cases[c].name, nthreads);
+        }
+        free(written);
+        free(reason);
+    }
+    free(tbi.s);
+    free(tabix.s);
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "tabix") == 0)
         return tbx_index_build3(argv[2], argv[3], 0, 0, &tbx_conf_vcf) != 0;
@@ -234,6 +282,9 @@ int main(int argc, char **argv) {
         path.l = 0;
         ksprintf(&path, "%s/header.t%d.vcf.gz", argv[1], threads[t]);
         header_only(path.s, threads[t]);
+        path.l = 0;
+        ksprintf(&path, "%s/refusals.t%d.vcf.gz", argv[1], threads[t]);
+        refusals(path.s, threads[t]);
         free(path.s);
     }
     return failures != 0;

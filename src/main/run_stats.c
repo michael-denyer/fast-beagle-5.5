@@ -194,6 +194,11 @@ static int64_t timeval_nanos(struct timeval tv) {
     return (int64_t)tv.tv_sec * 1000000000 + (int64_t)tv.tv_usec * 1000;
 }
 
+void run_stats_no_index(run_stats *rs, const char *vcf_path, const char *reason) {
+    FILE *const files[] = {stderr, rs->log};
+    for (int j = 0; j < 2; ++j) fprintf(files[j], "\nWarning: no tabix index for %s: %s\n", vcf_path, reason);
+}
+
 void run_stats_close(run_stats *rs, int64_t n_targ_markers, int64_t n_markers) {
     int64_t total = run_stats_nanos() - rs->start_nanos;
     char buf[32];

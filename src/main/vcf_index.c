@@ -12,8 +12,14 @@
 #include <htslib/kstring.h>
 #include <htslib/tbx.h>
 
+#include "blbutil/kstring_util.h"
 #include "blbutil/str_set.h"
 #include "blbutil/utilities.h"
+
+/* tabix's bins: 16 kb at the finest of six levels, so 512 Mb at the coarsest. */
+#define MIN_SHIFT 14
+#define N_LEVELS 5
+#define MAX_POS ((hts_pos_t)1 << (MIN_SHIFT + 3 * N_LEVELS))
 
 typedef struct {
     int tid;
@@ -27,6 +33,7 @@ struct vcf_index {
     str_set *chroms;   /* tid order, as tabix numbers them */
     index_rec *recs;
     size_t n_recs, cap;
+    kstring_t unindexable;   /* why, from the first such record */
 };
 
 vcf_index *vcf_index_new(const char *vcf_path, const char *tbi_path, uint64_t u_header_end) {
@@ -75,7 +82,20 @@ static bool parse(char *line, size_t len, char **chrom_end, hts_pos_t *beg, hts_
     return *chrom_end != NULL && *beg >= 0 && *end >= 0;
 }
 
+/* The records hts_idx_push refuses. */
+static void check_indexable(vcf_index *x, int tid, bool new_chrom, hts_pos_t beg, hts_pos_t end) {
+    const char *chrom = str_set_get(x->chroms, tid);
+    const index_rec *prev = x->n_recs > 0 ? &x->recs[x->n_recs - 1] : NULL;
+    if (beg > MAX_POS || end > MAX_POS)
+        util_ksprintf(&x->unindexable, "the record at %s:%" PRIhts_pos " ends at %" PRIhts_pos ", and a .tbi index stops at "
+                "%" PRIhts_pos ". Use tabix -C -p vcf for a .csi index", chrom, beg + 1, end, MAX_POS);
+    else if (!new_chrom && prev != NULL && (prev->tid != tid || beg < prev->beg))
+        util_ksprintf(&x->unindexable, "the record at %s:%" PRIhts_pos " is out of order. Use bcftools sort first",
+                chrom, beg + 1);
+}
+
 void vcf_index_add(vcf_index *x, char *line, size_t info_end, uint64_t u_end) {
+    if (x->unindexable.l > 0) return;
     /* tabix reads such a line as a header line */
     if (line[0] == '#') {
         if (x->n_recs == 0) x->u_header_end = u_end;
@@ -88,7 +108,9 @@ void vcf_index_add(vcf_index *x, char *line, size_t info_end, uint64_t u_end) {
         x->cap = x->cap == 0 ? 1024 : 2 * x->cap;
         x->recs = util_realloc(x->recs, x->cap * sizeof *x->recs);
     }
+    int n_chroms = str_set_size(x->chroms);
     int tid = str_set_index(x->chroms, line, (size_t)(chrom_end - line));
+    check_indexable(x, tid, tid == n_chroms, beg, end);
     x->recs[x->n_recs++] = (index_rec){tid, beg, end, u_end};
 }
 
@@ -159,16 +181,16 @@ static void set_meta(hts_idx_t *idx, const str_set *chroms) {
     if (hts_idx_set_meta(idx, (uint32_t)l, meta, 0) != 0) util_oom();
 }
 
-void vcf_index_write(vcf_index *x, uint64_t u_total) {
+static void write_index(const vcf_index *x, uint64_t u_total) {
     const char *vcf_path = x->vcf_path;
     bgzf_blocks bl = {.f = hopen(vcf_path, "r"), .path = vcf_path};
     if (bl.f == NULL) util_exit("Error opening %s", vcf_path);
-    hts_idx_t *idx = hts_idx_init(0, HTS_FMT_TBI, voffset(&bl, x->u_header_end), 14, 5);
+    hts_idx_t *idx = hts_idx_init(0, HTS_FMT_TBI, voffset(&bl, x->u_header_end), MIN_SHIFT, N_LEVELS);
     if (idx == NULL) util_oom();
     for (size_t j = 0; j < x->n_recs; ++j) {
         const index_rec *r = &x->recs[j];
         if (hts_idx_push(idx, r->tid, r->beg, r->end, voffset(&bl, r->u_end), 1) < 0)
-            util_exit("Error indexing %s: records are not sorted", vcf_path);
+            util_exit("Error indexing %s", vcf_path);
     }
     if (hts_idx_finish(idx, voffset(&bl, u_total)) != 0) util_exit("Error indexing %s", vcf_path);
     while (next_block(&bl)) {}
@@ -177,9 +199,15 @@ void vcf_index_write(vcf_index *x, uint64_t u_total) {
     set_meta(idx, x->chroms);
     if (hts_idx_save_as(idx, vcf_path, x->tbi_path, HTS_FMT_TBI) != 0) util_exit("Error writing %s", x->tbi_path);
     hts_idx_destroy(idx);
+}
+
+char *vcf_index_write(vcf_index *x, uint64_t u_total) {
+    char *reason = x->unindexable.s;
+    if (reason == NULL) write_index(x, u_total);
     str_set_free(x->chroms);
     free(x->recs);
     free(x->vcf_path);
     free(x->tbi_path);
     free(x);
+    return reason;
 }
