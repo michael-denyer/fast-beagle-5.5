@@ -374,7 +374,7 @@ typedef struct {
     bool *use;
     const int_list *starts;
     ibs2_step *steps;
-    seg_list *segs;      /* per sample */
+    seg_list *segs;     /* per sample */
 } ibs2_ctx;
 
 static void use_task(void *worker, int m) {
