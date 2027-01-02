@@ -25,6 +25,8 @@ The run writes `result.vcf.gz`. Without `ref=` it phases the target only. The VC
 
 fast-beagle has two BGEN modes. `bgen=plink2` writes the file plink2 would write from the VCF. `bgen=phased` writes each haplotype's probabilities before the VCF rounds them. Both modes write `<out>.bgen` and `<out>.sample` next to the VCF, and also [`<out>.info`](#the-info-file).
 
+Both modes refuse a sample ID that contains a space or an ASCII control character, because spaces separate the columns of `<out>.sample` and plink2 reads control characters as spaces. Rename the sample in the VCF, because an `excludesamples=` file cannot hold such an ID. A run without `bgen=` accepts such an ID, as Beagle does.
+
 ### Parameters
 
 | Parameter | Values | Needs | Effect |

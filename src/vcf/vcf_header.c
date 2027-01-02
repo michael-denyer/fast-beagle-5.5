@@ -125,6 +125,9 @@ void vcf_header_read(vcf_header *h, line_reader *r, kstring_t *first_line, const
     int n_lines = 0, cap = 0;
     bool have = line_reader_next(r, first_line);
     while (have && first_line->l > 0 && first_line->s[0] == '#') {
+        /* Sample IDs are C strings, so a NUL would end the sample list. */
+        if (strncmp(first_line->s, "#CHROM", 6) == 0 && strlen(first_line->s) != first_line->l)
+            util_exit(PROGRAM ": the #CHROM line contains a NUL byte (%s)", line_reader_name(r));
         lines = util_grow(lines, n_lines, &cap, 16, sizeof *lines);
         lines[n_lines++] = util_strndup(first_line->s, first_line->l);
         have = line_reader_next(r, first_line);
