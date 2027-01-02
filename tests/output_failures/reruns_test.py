@@ -357,6 +357,55 @@ class RerunsAndInterrupts(unittest.TestCase):
             self.assertTrue(index.is_file())
             self.assertFalse(list(root.glob("result.tmp.*")))
 
+    def test_other_file_at_csi_path_is_kept(self):
+        csi_bytes = gzip.compress(b"CSI\1" + bytes(32))
+        cases = {
+            "text": lambda csi: csi.write_text("from another program"),
+            "overwritten": lambda csi: csi.write_text("from another program"),
+            "directory": lambda csi: csi.mkdir(),
+            "link to itself": lambda csi: csi.symlink_to(csi.name),
+            "unreadable": lambda csi: (csi.write_bytes(csi_bytes), csi.chmod(0)),
+            "index": lambda csi: csi.write_bytes(csi_bytes),
+        }
+        for name, make in cases.items():
+            for old_csi in (True, False):
+                with self.subTest(name, old_csi=old_csi), tempfile.TemporaryDirectory() as tmp:
+                    if name == "unreadable" and os.geteuid() == 0:
+                        self.skipTest("root ignores file permissions")
+                    root = Path(tmp)
+                    prefix, csi, fifo = root / "result", root / "result.vcf.gz.csi", root / "target.vcf"
+                    first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix})
+                    self.assertEqual(first.returncode, 0, first.stderr)
+                    if old_csi:
+                        csi.write_bytes(csi_bytes)
+                        os.utime(csi, (0, 0))
+                    os.mkfifo(fifo)
+                    proc = subprocess.Popen(
+                        [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    try:
+                        with self.await_staged_vcf(proc, fifo):
+                            # Linux can give the new file the inode number of the deleted one.
+                            if name != "overwritten":
+                                csi.unlink(missing_ok=True)
+                            make(csi)
+                            made = csi.lstat()
+                        warning = f"\nWarning: delete the old index {csi}, which tabix reads before a .tbi index\n"
+                        said = warning if name in ("index", "unreadable") else ""
+                        self.assertEqual((proc.wait(timeout=60), proc.stderr.read()), (0, said))
+                    finally:
+                        proc.kill()
+                        proc.wait()
+                        proc.stderr.close()
+                    kept = csi.lstat()
+                    self.assertEqual((kept.st_ino, kept.st_mtime_ns), (made.st_ino, made.st_mtime_ns))
+                    self.assertFalse(list(root.glob("result.tmp.*")))
+                    with gzip.open(root / "result.vcf.gz", "rt") as f:
+                        self.assertEqual(sum(line.startswith("1\t") for line in f), 5000)
+
     def test_interrupted_rerun_removes_staged_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
