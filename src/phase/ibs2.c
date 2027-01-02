@@ -12,6 +12,7 @@
 #include "phase/ibs2.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -183,18 +184,38 @@ static samp_clust init_cluster(const stage1_gt *gt, const int_list *step_markers
     return (samp_clust){samples.v, samples.n, true};
 }
 
-/* Ibs2Sets.results: a sample's set is its first heterozygous cluster, or the
- * sorted distinct union when missing genotypes put it in several. */
-static void add_to_set(int_list *set, const samp_clust *c) {
-    bool was_empty = set->n == 0;
-    for (int j = 0; j < c->n; ++j) int_list_add(set, c->samples[j]);
-    if (was_empty) return;
-    qsort(set->v, (size_t)set->n, sizeof *set->v, util_compare_ints);
-    int n = 0;
-    for (int j = 0; j < set->n; ++j) {
-        if (n == 0 || set->v[n - 1] != set->v[j]) set->v[n++] = set->v[j];
+/* A sample's IBS2 set in one step, itself included: increasing and distinct.
+ * The samples of a cluster share its array, because a copy each would take
+ * the square of the cluster's size. */
+typedef struct {
+    const int *samples;
+    int n;
+    int *owned;   /* the union of several clusters, or NULL */
+} ibs2_set;
+
+typedef struct {
+    clust_list clusters;   /* hold the arrays that the sets share */
+    ibs2_set *sets;        /* per sample */
+} ibs2_step;
+
+/* Ibs2Sets.results: a sample's set is its heterozygous cluster, or the sorted
+ * distinct union when missing genotypes put it in several. */
+static void add_to_set(ibs2_set *set, const samp_clust *c) {
+    if (set->n == 0) {
+        *set = (ibs2_set){c->samples, c->n, NULL};
+        return;
     }
-    set->n = n;
+    int *v = util_malloc(((size_t)set->n + (size_t)c->n) * sizeof *v);
+    int n = 0;
+    for (int i = 0, j = 0; i < set->n || j < c->n;) {
+        int a = i < set->n ? set->samples[i] : INT_MAX;
+        int b = j < c->n ? c->samples[j] : INT_MAX;
+        v[n++] = a < b ? a : b;
+        i += a <= b;
+        j += b <= a;
+    }
+    free(set->owned);
+    *set = (ibs2_set){v, n, v};
 }
 
 typedef struct {
@@ -210,9 +231,8 @@ static void seg_list_add(seg_list *l, sample_seg ss) {
     l->v[l->n++] = ss;
 }
 
-/* Ibs2Sets.ibs2Sets for one step: each sample's IBS2 set, other than the
- * sample itself, as (sample, other) pairs in sample order. */
-static int_list step_pairs(const stage1_gt *gt, const bool *use, int start, int end) {
+/* Ibs2Sets.ibs2Sets for one step. */
+static ibs2_step step_sets(const stage1_gt *gt, const bool *use, int start, int end) {
     int_list step_markers = {0};
     for (int m = start; m < end; ++m) {
         if (use[m]) int_list_add(&step_markers, m);
@@ -228,31 +248,22 @@ static int_list step_pairs(const stage1_gt *gt, const bool *use, int start, int 
         free(part.v);
         part = next;
     }
-    int_list *sets = util_malloc((size_t)gt->n_samples * sizeof *sets);
-    for (int s = 0; s < gt->n_samples; ++s) sets[s] = (int_list){0};
+    ibs2_set *sets = util_malloc((size_t)gt->n_samples * sizeof *sets);
+    for (int s = 0; s < gt->n_samples; ++s) sets[s] = (ibs2_set){0};
     for (int c = 0; c < part.n; ++c) {
-        if (!part.v[c].is_hom) {
-            for (int j = 0; j < part.v[c].n; ++j) {
-                int s = part.v[c].samples[j];
-                add_to_set(&sets[s], &part.v[c]);
-            }
-        }
-        free(part.v[c].samples);
+        const samp_clust *clust = &part.v[c];
+        if (clust->is_hom) continue;
+        for (int j = 0; j < clust->n; ++j) add_to_set(&sets[clust->samples[j]], clust);
     }
-    int_list pairs = {0};
-    for (int s = 0; s < gt->n_samples; ++s) {
-        for (int j = 0; j < sets[s].n; ++j) {
-            if (sets[s].v[j] != s) {
-                int_list_add(&pairs, s);
-                int_list_add(&pairs, sets[s].v[j]);
-            }
-        }
-        free(sets[s].v);
-    }
-    free(sets);
-    free(part.v);
     free(step_markers.v);
-    return pairs;
+    return (ibs2_step){part, sets};
+}
+
+static void step_free(ibs2_step *step, int n_samples) {
+    for (int s = 0; s < n_samples; ++s) free(step->sets[s].owned);
+    free(step->sets);
+    for (int c = 0; c < step->clusters.n; ++c) free(step->clusters.v[c].samples);
+    free(step->clusters.v);
 }
 
 /* Ibs2: sort, merge, extend, merge again, then drop short segments. */
@@ -362,7 +373,7 @@ typedef struct {
     int max_miss;
     bool *use;
     const int_list *starts;
-    int_list *pairs;    /* per step */
+    ibs2_step *steps;
     seg_list *segs;     /* per sample */
 } ibs2_ctx;
 
@@ -371,20 +382,38 @@ static void use_task(void *worker, int m) {
     c->use[m] = use_marker(c->gt, m, c->maf, c->max_miss);
 }
 
+static int step_end(const ibs2_ctx *c, int j) {
+    return j + 1 < c->starts->n ? c->starts->v[j + 1] : c->gt->n_markers;
+}
+
 static void step_task(void *worker, int j) {
     const ibs2_ctx *c = worker;
-    int end = j + 1 < c->starts->n ? c->starts->v[j + 1] : c->gt->n_markers;
-    c->pairs[j] = step_pairs(c->gt, c->use, c->starts->v[j], end);
+    c->steps[j] = step_sets(c->gt, c->use, c->starts->v[j], step_end(c, j));
+}
+
+/* Ibs2Sets.segList */
+static seg_list step_segments(const ibs2_ctx *c, int s) {
+    seg_list l = {0};
+    for (int j = 0; j < c->starts->n; ++j) {
+        const ibs2_set *set = &c->steps[j].sets[s];
+        for (int k = 0; k < set->n; ++k) {
+            if (set->samples[k] != s) seg_list_add(&l, (sample_seg){set->samples[k], c->starts->v[j], step_end(c, j) - 1});
+        }
+    }
+    return l;
 }
 
 static void sample_task(void *worker, int s) {
     const ibs2_ctx *c = worker;
-    seg_list *l = &c->segs[s];
-    if (l->n > 1) qsort(l->v, (size_t)l->n, sizeof *l->v, compare_segs);
-    merge_segments(l, c->map);
-    extend_segments(c->gt, s, l);
-    merge_segments(l, c->map);
-    apply_length_filter(l, c->map);
+    seg_list l = step_segments(c, s);
+    if (l.n > 1) qsort(l.v, (size_t)l.n, sizeof *l.v, compare_segs);
+    merge_segments(&l, c->map);
+    extend_segments(c->gt, s, &l);
+    merge_segments(&l, c->map);
+    apply_length_filter(&l, c->map);
+    /* The list held every step's segments until the merge. */
+    l.v = util_realloc(l.v, (size_t)l.n * sizeof *l.v);
+    c->segs[s] = l;
 }
 
 void ibs2_init(ibs2 *ib, const fixed_phase_data *fpd, int nthreads) {
@@ -396,24 +425,16 @@ void ibs2_init(ibs2 *ib, const fixed_phase_data *fpd, int nthreads) {
     ibs2_ctx c = {&gt, map, maf, max_miss, use, NULL, NULL, NULL};
     parallel_for(parallel_threads(nthreads, gt.n_markers), gt.n_markers, &c, 0, use_task);
     int_list starts = step_starts(map, use);
-    int_list *pairs = util_malloc((size_t)(starts.n > 0 ? starts.n : 1) * sizeof *pairs);
+    ibs2_step *steps = util_malloc((size_t)starts.n * sizeof *steps);
     c.starts = &starts;
-    c.pairs = pairs;
+    c.steps = steps;
     parallel_for(parallel_threads(nthreads, starts.n), starts.n, &c, 0, step_task);
 
-    /* Ibs2Sets.segList: each sample's segments in step order. */
     seg_list *segs = util_malloc((size_t)gt.n_samples * sizeof *segs);
-    for (int s = 0; s < gt.n_samples; ++s) segs[s] = (seg_list){0};
-    for (int j = 0; j < starts.n; ++j) {
-        int end = j + 1 < starts.n ? starts.v[j + 1] : gt.n_markers;
-        for (int k = 0; k < pairs[j].n; k += 2) {
-            seg_list_add(&segs[pairs[j].v[k]], (sample_seg){pairs[j].v[k + 1], starts.v[j], end - 1});
-        }
-        free(pairs[j].v);
-    }
-    free(pairs);
     c.segs = segs;
     parallel_for(parallel_threads(nthreads, gt.n_samples), gt.n_samples, &c, 0, sample_task);
+    for (int j = 0; j < starts.n; ++j) step_free(&steps[j], gt.n_samples);
+    free(steps);
 
     ib->n_markers = gt.n_markers;
     ib->n_samples = gt.n_samples;

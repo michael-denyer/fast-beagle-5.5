@@ -154,6 +154,8 @@ void marker_parse(marker *m, const char *rec, size_t len) {
     }
     for (size_t j = 0; j < chrom_len;) {
         int32_t c = (unsigned char)rec[j];
+        if (c == 0) util_exit(PROGRAM ": CHROM field contains a NUL byte at position %.*s",
+                (int)(tabs[1] - tabs[0] - 1), tabs[0] + 1);
         if (c < 0x80) ++j;
         else if ((c = jutf8_next_bmp(rec, chrom_len, &j)) < 0) ++j;
         if (is_java_whitespace(c)) {

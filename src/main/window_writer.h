@@ -81,6 +81,8 @@ void window_writer_print_records(window_writer *ww, int n_items, int max_recs, o
  * haploid samples with one allele, formatted on nthreads threads and written
  * in marker order. The phased view is read concurrently. */
 void window_writer_print_phased(window_writer *ww, const window *w, int start, int end, phased_view phased);
-void window_writer_close(window_writer *ww);
+/* Returns NULL, or why the VCF has no index although tbi=true asked for one.
+ * The caller frees the reason. */
+char *window_writer_close(window_writer *ww);
 
 #endif

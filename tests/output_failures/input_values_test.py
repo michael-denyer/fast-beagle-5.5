@@ -42,6 +42,36 @@ class InputValues(unittest.TestCase):
             proc = run({**args, "bgen": "phased"})
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_sample_id_with_space_and_bgen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target.vcf"
+            target.write_text(VCF.replace("\tS1\t", "\tS 1\t"))
+            args = {"gt": target, "out": root / "result"}
+            for mode in ("plink2", "phased"):
+                with self.subTest(mode=mode):
+                    proc = run({**args, "bgen": mode})
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertIn("sample ID 'S 1' contains whitespace", proc.stderr)
+                    for suffix in (".bgen", ".sample", ".info"):
+                        self.assertFalse((root / ("result" + suffix)).exists())
+            proc = run(args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_nul_in_sample_id_or_chromosome(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target.vcf"
+            for old, new, message in (
+                ("\tS2\t", "\tS\0002\t", "the #CHROM line contains a NUL byte (target.vcf)"),
+                ("\n1\t200", "\n1\0x\t200", "CHROM field contains a NUL byte at position 200"),
+            ):
+                with self.subTest(message):
+                    target.write_text(VCF.replace(old, new))
+                    proc = run({"gt": target, "out": root / "result"})
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertIn(message, proc.stderr)
+
     def test_large_population_size(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

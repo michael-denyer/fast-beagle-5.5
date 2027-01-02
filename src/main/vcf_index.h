@@ -19,7 +19,8 @@ vcf_index *vcf_index_new(const char *vcf_path, const char *tbi_path, uint64_t u_
  * is a tab; the line is changed and restored. */
 void vcf_index_add(vcf_index *x, char *line, size_t info_end, uint64_t u_end);
 /* After the BGZF file of u_total uncompressed bytes is closed: writes
- * tbi_path and frees x. */
-void vcf_index_write(vcf_index *x, uint64_t u_total);
+ * tbi_path and frees x. Returns NULL, or why tabix could not index the
+ * records either, and then writes nothing. The caller frees the reason. */
+char *vcf_index_write(vcf_index *x, uint64_t u_total);
 
 #endif

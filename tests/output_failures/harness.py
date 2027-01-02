@@ -18,13 +18,13 @@ VCF = (
 )
 
 
-def run(args, *, wrapper=(), env=None):
+def run(args, *, wrapper=(), env=None, timeout=30):
     return subprocess.run(
         [*wrapper, str(BEAGLE), "nthreads=2", "seed=-99999", *[f"{k}={v}" for k, v in args.items()]],
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=timeout,
         check=False,
     )
 

@@ -91,6 +91,6 @@ IndexedLikeTabix == ~TabixFails => recs = Others(next - 1)
 (* The written index starts where tabix's does. *)
 HeaderEndLikeTabix == pc = "written" /\ ~TabixFails => hdrEnd = TabixHeaderEnd
 
-(* window_writer_close always writes the .tbi. *)
+(* window_writer_close always writes the .tbi. Every record here fits one. *)
 Completes == <>(pc = "written")
 =============================================================================

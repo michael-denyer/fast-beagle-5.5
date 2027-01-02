@@ -312,12 +312,49 @@ class RerunsAndInterrupts(unittest.TestCase):
                     other.write_text("from another program")
                     other.replace(vcf)
                 self.assertEqual(proc.wait(timeout=60), 1)
-                self.assertEqual(proc.stderr.read(), f"Output changed during run: {vcf}\n")
+                (staged,) = root.glob("result.tmp.*")
+                message = f"The new files are in {staged}\nOutput changed during run: {vcf}\n"
+                self.assertEqual(proc.stderr.read(), message)
             finally:
                 proc.kill()
                 proc.wait()
                 proc.stderr.close()
             self.assertEqual(vcf.read_text(), "from another program")
+            with gzip.open(staged / "new.vcf.gz", "rt") as f:
+                self.assertEqual(sum(line.startswith("1\t") for line in f), 5000)
+
+    def test_rerun_replaces_removed_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix, vcf, index = root / "result", root / "result.vcf.gz", root / "result.vcf.gz.tbi"
+            first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "tbi": "true"})
+            self.assertEqual(first.returncode, 0, first.stderr)
+            vcf.chmod(0o600)
+            fifo, csi = root / "target.vcf", root / "result.vcf.gz.csi"
+            os.mkfifo(fifo)
+            proc = subprocess.Popen(
+                [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}", "tbi=true"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                with self.await_staged_vcf(proc, fifo):
+                    vcf.unlink()
+                    index.unlink()
+                    # Another program indexes the old VCF just before it goes.
+                    csi.write_bytes(gzip.compress(b"CSI\1" + bytes(32)))
+                warning = f"\nWarning: delete the old index {csi}, which tabix reads before a .tbi index\n"
+                self.assertEqual((proc.wait(timeout=60), proc.stderr.read()), (0, warning))
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stderr.close()
+            # The new VCF is as private as the one it replaces.
+            self.assertEqual(vcf.stat().st_mode & 0o777, 0o600)
+            with gzip.open(vcf, "rt") as f:
+                self.assertEqual(sum(line.startswith("1\t") for line in f), 5000)
+            self.assertTrue(index.is_file())
             self.assertFalse(list(root.glob("result.tmp.*")))
 
     def test_interrupted_rerun_removes_staged_files(self):
