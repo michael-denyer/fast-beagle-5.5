@@ -69,7 +69,7 @@ static line_reader *open_reader(const char *path, int n_threads, bool detect_bgz
         r->bgzip_lines = detect_bgzip && begins_with_bgzip_block(start, n);
         r->bgzf = bgzf_hopen(f, "r");
         if (r->bgzf == NULL) util_exit("Error opening %s", path);
-        if (n_threads > 1 && r->bgzip_lines && bgzf_mt(r->bgzf, n_threads, 256) != 0) util_exit("Error opening %s", path);
+        if (r->bgzip_lines && n_threads > 1 && bgzf_mt(r->bgzf, n_threads, 256) != 0) util_exit("Error opening %s", path);
     } else {
         r->file = fopen(path, "rb");
         if (r->file == NULL) util_exit("Error opening %s", path);
