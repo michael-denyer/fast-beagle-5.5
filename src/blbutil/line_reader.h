@@ -15,14 +15,18 @@
 
 #include <htslib/kstring.h>
 
-/* InputIt.fromBGZipFile: the lines of a text file. A name ending in ".gz" or
- * ".bgz" is decompressed. A bgzip file splits lines at '\n' and drops one
- * trailing '\r' (BGZipIt); any other file splits at "\n", "\r" or "\r\n"
- * (BufferedReader.readLine), and a bgzip file drops text after its last '\n'.
- * Malformed UTF-8 becomes U+FFFD, as Java's decoding does. */
+/* The lines of a text file. A name ending in ".gz" or ".bgz" is decompressed.
+ * Lines split at "\n", "\r" or "\r\n" (BufferedReader.readLine). Malformed
+ * UTF-8 becomes U+FFFD, as Java's decoding does. */
 typedef struct line_reader line_reader;
 
+/* InputIt.fromBGZipFile, for gt= and ref=: a bgzip file instead splits lines
+ * at '\n', drops one trailing '\r' and drops text after its last '\n'
+ * (BGZipIt). */
 line_reader *line_reader_open(const char *path, int n_threads);  /* threads decompress BGZF input */
+/* InputIt.fromGzipFile, for map= and the exclusion files: a bgzip file splits
+ * as any other file does. */
+line_reader *line_reader_open_gzip(const char *path);
 bool line_reader_next(line_reader *r, kstring_t *line);  /* false at end of file */
 /* line_reader_next without the UTF-8 sanitising; the caller runs
  * jutf8_sanitize on the line before anything reads its text. */
