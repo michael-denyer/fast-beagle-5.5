@@ -49,7 +49,8 @@ static void check_sample_ids(const par *p, const samples *s) {
         const char *id = s->ids[j];
         if (p->bgen == BGEN_PLINK2 && strcmp(id, "0") == 0) util_exit("bgen=plink2: sample ID cannot be '0'");
         for (const char *c = id; *c != '\0'; ++c)
-            if ((unsigned char)*c <= ' ') util_exit("bgen=: sample ID '%s' contains whitespace, which splits it in the .sample file", id);
+            if ((unsigned char)*c <= ' ')
+                util_exit("bgen=: sample ID '%s' contains whitespace or a control character, which splits it in the .sample file", id);
     }
 }
 
