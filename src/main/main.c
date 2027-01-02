@@ -7,6 +7,8 @@
  * Public License as published by the Free Software Foundation, either version 3
  * of the License, or (at your option) any later version. See LICENSE.
  */
+#define _XOPEN_SOURCE 700
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -145,6 +147,10 @@ static void phase_window(beagle_run *run, const fixed_phase_data *fpd, int64_t s
 }
 
 int main(int argc, char **argv) {
+    /* As in a JVM: a write to a closed pipe or past the file size limit fails
+     * instead of killing the run. Every output file checks its writes. */
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGXFSZ, SIG_IGN);
     par p;
     par_parse(&p, argc - 1, argv + 1);
     run_outputs *outputs = run_outputs_new(&p);

@@ -80,7 +80,7 @@ Before writing, fast-beagle refuses any log, VCF, BGEN, sidecar or tabix destina
 
 ## Log file and console output
 
-fast-beagle prints Beagle's progress report to standard output and writes the same text to `<out>.log`. The report has Beagle's lines: the start time, the command line with `nthreads=` added when you did not set it, the sample counts, the markers in each window, the estimated `ne` and `err`, the time of each phasing iteration and imputation step, and the totals. `tests/check-log.sh` checks that these lines match Beagle's.
+fast-beagle prints Beagle's progress report to standard output and writes the same text to `<out>.log`. The report has Beagle's lines: the start time, the command line with `nthreads=` added when you did not set it, the sample counts, the markers in each window, the estimated `ne` and `err`, the time of each phasing iteration and imputation step, and the totals. `tests/check-log.sh` checks that these lines match Beagle's. If standard output closes early, as with `| head`, the run continues and the log is still complete.
 
 The report differs from Beagle's in these lines:
 
