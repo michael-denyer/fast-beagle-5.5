@@ -383,7 +383,8 @@ void run_outputs_skip_index(run_outputs *out) {
 char *run_outputs_leftover_csi(const run_outputs *out) {
     kstring_t path = {0, 0, NULL};
     util_ksprintf(&path, "%s.csi", out->paths[RUN_OUTPUT_VCF]);
-    if (existing_index(path.s, RUN_OUTPUT_CSI)) return path.s;
+    /* existing_index ends the run on a file that it cannot read. */
+    if (access(path.s, R_OK) == 0 && existing_index(path.s, RUN_OUTPUT_CSI)) return path.s;
     free(path.s);
     return NULL;
 }
@@ -393,11 +394,15 @@ void run_outputs_publish(run_outputs *out) {
     if (!out->staging_dir) return;
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
         replacement *r = &out->files[f];
-        if (!r->work || f == RUN_OUTPUT_CSI) continue;
+        if (!r->work) continue;
         struct stat st;
         bool exists = lstat(out->paths[f], &st) == 0;
         bool changed = exists ? !r->existed || st.st_dev != r->prior.st_dev || st.st_ino != r->prior.st_ino
                 : errno != ENOENT;
+        if (f == RUN_OUTPUT_CSI) {
+            if (changed) r->existed = false;   /* not the old index, so it stays */
+            continue;
+        }
         if (changed) keep_staged(out, out->paths[f]);
         if (!r->existed) continue;
         /* An old file that is gone still gives the new one its group and mode. */
