@@ -313,7 +313,7 @@ class RerunsAndInterrupts(unittest.TestCase):
                     other.replace(vcf)
                 self.assertEqual(proc.wait(timeout=60), 1)
                 (staged,) = root.glob("result.tmp.*")
-                message = f"Output changed during run: {vcf}\nThe new files are in {staged}\n"
+                message = f"The new files are in {staged}\nOutput changed during run: {vcf}\n"
                 self.assertEqual(proc.stderr.read(), message)
             finally:
                 proc.kill()
@@ -329,7 +329,8 @@ class RerunsAndInterrupts(unittest.TestCase):
             prefix, vcf, index = root / "result", root / "result.vcf.gz", root / "result.vcf.gz.tbi"
             first = run({"gt": ROOT / "data/ref.vcf.gz", "out": prefix, "tbi": "true"})
             self.assertEqual(first.returncode, 0, first.stderr)
-            fifo = root / "target.vcf"
+            vcf.chmod(0o600)
+            fifo, csi = root / "target.vcf", root / "result.vcf.gz.csi"
             os.mkfifo(fifo)
             proc = subprocess.Popen(
                 [str(BEAGLE), "nthreads=2", "seed=-99999", f"gt={fifo}", f"out={prefix}", "tbi=true"],
@@ -341,11 +342,16 @@ class RerunsAndInterrupts(unittest.TestCase):
                 with self.await_staged_vcf(proc, fifo):
                     vcf.unlink()
                     index.unlink()
-                self.assertEqual((proc.wait(timeout=60), proc.stderr.read()), (0, ""))
+                    # Another program indexes the old VCF just before it goes.
+                    csi.write_bytes(gzip.compress(b"CSI\1" + bytes(32)))
+                warning = f"\nWarning: delete the old index {csi}, which tabix reads before a .tbi index\n"
+                self.assertEqual((proc.wait(timeout=60), proc.stderr.read()), (0, warning))
             finally:
                 proc.kill()
                 proc.wait()
                 proc.stderr.close()
+            # The new VCF is as private as the one it replaces.
+            self.assertEqual(vcf.stat().st_mode & 0o777, 0o600)
             with gzip.open(vcf, "rt") as f:
                 self.assertEqual(sum(line.startswith("1\t") for line in f), 5000)
             self.assertTrue(index.is_file())

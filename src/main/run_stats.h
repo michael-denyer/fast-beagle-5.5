@@ -48,7 +48,7 @@ void run_stats_stage2(run_stats *rs, int64_t nanos);
 /* imputationNanos and printImputationUpdate */
 void run_stats_imputation(run_stats *rs, int64_t nanos);
 /* fast-beagle only: warns on standard error and in the log. */
-void run_stats_no_index(run_stats *rs, const char *vcf_path, const char *reason);
+__attribute__((format(printf, 2, 3))) void run_stats_warn(run_stats *rs, const char *fmt, ...);
 /* printSummaryAndClose */
 void run_stats_close(run_stats *rs, int64_t n_targ_markers, int64_t n_markers);
 

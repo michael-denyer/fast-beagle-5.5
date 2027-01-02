@@ -2,11 +2,15 @@
 
 import gzip
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from harness import VCF, run
+
+CSI = gzip.compress(b"CSI\1" + bytes(32))
 
 
 class Indexes(unittest.TestCase):
@@ -25,7 +29,7 @@ class Indexes(unittest.TestCase):
                     vcf.symlink_to(root / "linked.vcf.gz")
                 for tbi in ("false", "true"):
                     with self.subTest(in_place=in_place, tbi=tbi):
-                        csi.write_bytes(gzip.compress(b"CSI\1" + bytes(32)))
+                        csi.write_bytes(CSI)
                         proc = run({"gt": target, "out": prefix, "tbi": tbi})
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         self.assertFalse(csi.exists())
@@ -34,6 +38,45 @@ class Indexes(unittest.TestCase):
             proc = run({"gt": target, "out": prefix})
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(csi.read_text(), "not an index")
+
+    def test_csi_index_that_stays_is_reported(self):
+        # Neither directory lets the run remove the index. The second also makes it write in place.
+        for name in ("immutable", "read-only"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                if name == "immutable" and sys.platform != "darwin":
+                    self.skipTest("sets a macOS file flag")
+                if name == "read-only" and os.geteuid() == 0:
+                    self.skipTest("root ignores directory permissions")
+                root, out_dir = Path(tmp), Path(tmp) / "out"
+                out_dir.mkdir()
+                target, prefix, csi = root / "target.vcf", out_dir / "result", out_dir / "result.vcf.gz.csi"
+                target.write_text(VCF)
+                args = {"gt": target, "out": prefix, "bgen": "phased"}
+                first = run(args)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                old_bgen = (out_dir / "result.bgen").read_bytes()
+                csi.write_bytes(CSI)
+                target.write_text(VCF.replace("\t200\t", "\t300\t"))
+                if name == "immutable":
+                    subprocess.run(["chflags", "uchg", csi], check=True)
+                else:
+                    out_dir.chmod(0o555)
+                try:
+                    proc = run(args)
+                finally:
+                    out_dir.chmod(0o755)
+                    if name == "immutable":
+                        subprocess.run(["chflags", "nouchg", csi], check=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                warning = f"Warning: delete the old index {csi}, which tabix reads before a .tbi index"
+                self.assertIn(warning, proc.stderr)
+                self.assertIn(warning, (out_dir / "result.log").read_text())
+                with gzip.open(out_dir / "result.vcf.gz", "rt") as f:
+                    self.assertEqual([line.split("\t")[1] for line in f if not line.startswith("#")], ["100", "300"])
+                new_bgen = (out_dir / "result.bgen").read_bytes()
+                self.assertNotEqual(new_bgen, old_bgen)
+                self.assertEqual(len(new_bgen), len(old_bgen))
+                self.assertFalse(list(out_dir.glob("result.tmp.*")))
 
     def test_position_past_index_limit_keeps_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

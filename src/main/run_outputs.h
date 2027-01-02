@@ -12,7 +12,7 @@ typedef struct run_outputs run_outputs;
 typedef enum {
     RUN_OUTPUT_VCF, RUN_OUTPUT_LOG, RUN_OUTPUT_BGEN, RUN_OUTPUT_INFO,
     RUN_OUTPUT_SAMPLE, RUN_OUTPUT_TBI,
-    RUN_OUTPUT_CSI,   /* never written: an earlier index, invalidated with its VCF */
+    RUN_OUTPUT_CSI,   /* never written: an earlier index, removed with its VCF if possible */
     RUN_OUTPUT_COUNT
 } run_output_file;
 
@@ -29,6 +29,9 @@ void run_outputs_stage(run_outputs *out, const par *p);
 void run_outputs_publish(run_outputs *out);
 /* The VCF cannot have the index that tbi=true asked for: publish without it. */
 void run_outputs_skip_index(run_outputs *out);
+/* After publication: the path of a .csi index that could not be removed or
+ * that appeared during the run, or NULL. The caller frees it. */
+char *run_outputs_leftover_csi(const run_outputs *out);
 const char *run_outputs_work_path(const run_outputs *out, run_output_file file);
 /* Open and check the actual destination before truncation. Direct VCF
  * writes invalidate the old index. A failed open calls util_exit. A BGEN

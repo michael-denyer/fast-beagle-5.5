@@ -135,8 +135,8 @@ run_outputs *run_outputs_new(const par *p) {
     }
     for (run_output_file file = 0; file < RUN_OUTPUT_COUNT; ++file)
         if (out->paths[file]) check_file(out, file);
-    /* The index is made by rereading the finished VCF. */
-    if (p->tbi && stat(out->paths[RUN_OUTPUT_VCF], &st) == 0 && !S_ISREG(st.st_mode))
+    /* The index is made by rereading the finished VCF. A directory fails when opened. */
+    if (p->tbi && stat(out->paths[RUN_OUTPUT_VCF], &st) == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
         util_exit(PROGRAM ": tbi=true cannot index %s, which is not a regular file", out->paths[RUN_OUTPUT_VCF]);
     for (run_output_file a = 0; a < RUN_OUTPUT_COUNT; ++a) {
         if (!out->paths[a] || stat(out->paths[a], &st) != 0 || !S_ISREG(st.st_mode)) continue;
@@ -322,7 +322,7 @@ static const char *replace_all(run_outputs *out) {
         if (!r->work) continue;
         if (r->existed) {
             if (rename(out->paths[f], r->backup) == 0) saved[f] = true;
-            else if (errno == ENOENT) r->existed = false;   /* removed since the check */
+            else if (errno == ENOENT || f == RUN_OUTPUT_CSI) r->existed = false;   /* nothing was set aside */
             else goto rollback;
         }
         if (!is_index(f)) {
@@ -367,14 +367,25 @@ static const char *remove_backups(run_outputs *out) {
 __attribute__((noreturn)) static void keep_staged(const run_outputs *out, const char *path) {
     pthread_mutex_lock(&cleanup.lock);
     bool keep = cleanup.armed && !util_exiting();
-    if (keep) cleanup.armed = false;
+    if (keep) {
+        fprintf(stderr, "The new files are in %s\n", out->staging_dir);
+        cleanup.armed = false;
+    }
     pthread_mutex_unlock(&cleanup.lock);
     if (!keep) for (;;) pause();   /* the thread that reported the error ends the process */
-    util_exit("Output changed during run: %s\nThe new files are in %s", path, out->staging_dir);
+    util_exit("Output changed during run: %s", path);
 }
 
 void run_outputs_skip_index(run_outputs *out) {
     out->write_index = false;
+}
+
+char *run_outputs_leftover_csi(const run_outputs *out) {
+    kstring_t path = {0, 0, NULL};
+    util_ksprintf(&path, "%s.csi", out->paths[RUN_OUTPUT_VCF]);
+    if (existing_index(path.s, RUN_OUTPUT_CSI)) return path.s;
+    free(path.s);
+    return NULL;
 }
 
 /* Verify all destinations before moving any of them. */
@@ -382,14 +393,17 @@ void run_outputs_publish(run_outputs *out) {
     if (!out->staging_dir) return;
     for (int f = 0; f < RUN_OUTPUT_COUNT; ++f) {
         replacement *r = &out->files[f];
-        if (!r->work) continue;
+        if (!r->work || f == RUN_OUTPUT_CSI) continue;
         struct stat st;
         bool exists = lstat(out->paths[f], &st) == 0;
-        if ((!exists && errno != ENOENT) || (exists && (!r->existed ||
-                st.st_dev != r->prior.st_dev || st.st_ino != r->prior.st_ino)))
-            keep_staged(out, out->paths[f]);
-        r->existed = exists;   /* nothing to set aside once the old file is gone */
-        if (!exists || !S_ISREG(st.st_mode) || f == RUN_OUTPUT_CSI || (f == RUN_OUTPUT_TBI && !out->write_index)) continue;
+        bool changed = exists ? !r->existed || st.st_dev != r->prior.st_dev || st.st_ino != r->prior.st_ino
+                : errno != ENOENT;
+        if (changed) keep_staged(out, out->paths[f]);
+        if (!r->existed) continue;
+        /* An old file that is gone still gives the new one its group and mode. */
+        if (!exists) st = r->prior;
+        r->existed = exists;
+        if (!S_ISREG(st.st_mode) || (f == RUN_OUTPUT_TBI && !out->write_index)) continue;
         /* Staging kept only data files whose group a staged file can take. */
         struct stat staged;
         if (stat(r->work, &staged) != 0) util_exit("Error writing %s", out->paths[f]);
@@ -488,14 +502,15 @@ int run_outputs_open_vcf(const run_outputs *out) {
     struct stat st;
     int fd = open_fd(out, run_outputs_work_path(out, RUN_OUTPUT_VCF), RUN_OUTPUT_VCF, &conflict, &st);
     if (fd < 0) util_exit("%s", open_error("output", path, conflict));
-    /* Direct writes invalidate the index here. Staged replacements move
-     * it aside only when publishing the new VCF. */
-    for (run_output_file file = RUN_OUTPUT_TBI; file <= RUN_OUTPUT_CSI; ++file) {
-        const char *index = out->paths[file];
-        if (!out->files[RUN_OUTPUT_VCF].work && index && unlink(index) != 0 && errno != ENOENT) {
+    /* Direct writes invalidate the indexes here. Staged replacements move
+     * them aside only when publishing the new VCF. */
+    const char *index = out->paths[RUN_OUTPUT_TBI], *csi_index = out->paths[RUN_OUTPUT_CSI];
+    if (!out->files[RUN_OUTPUT_VCF].work) {
+        if (index && unlink(index) != 0 && errno != ENOENT) {
             close(fd);
             util_exit("Error removing %s", index);
         }
+        if (csi_index) unlink(csi_index);   /* run_outputs_leftover_csi reports one that stays */
     }
     if (!truncate_output(fd, &st)) util_exit("Error opening %s", path);
     return fd;
